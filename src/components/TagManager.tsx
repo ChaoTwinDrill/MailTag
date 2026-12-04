@@ -31,7 +31,10 @@ type TagManagerProps = {
     parentTagId: string | null,
     prioridade: number | null
   ) => void;
-  onDeleteTag: (tagId: string) => void;
+  onDeleteTag: (tagId: string) => void | Promise<void>;
+  deletedTags: tags[];
+  onRestoreTag: (tagId: string) => void | Promise<void>;
+  onPermanentDeleteTag: (tagId: string) => void | Promise<void>;
   livros: Book[];
 };
 
@@ -50,6 +53,9 @@ function TagManager({
   onClose,
   onCustomizeTag,
   onDeleteTag,
+  deletedTags,
+  onRestoreTag,
+  onPermanentDeleteTag,
   onCreateCategory,
   categoriaPadraoId,
   onChangeAutoTags,
@@ -62,6 +68,7 @@ function TagManager({
   // Tag que acabou de ser criada: o editor já abre com o nome em foco
   const [recemCriadaId, setRecemCriadaId] = useState<string | null>(null);
   const [ordem, setOrdem] = useState<"nome" | "mais" | "menos">("nome");
+  const [mostrarLixeira, setMostrarLixeira] = useState(false);
 
   // O editor avisa aqui se há alterações não salvas
   const sujaRef = useRef(false);
@@ -82,6 +89,7 @@ function TagManager({
       setRecemCriadaId(null);
       setBusca("");
       setNovaTag("");
+      setMostrarLixeira(false);
       sujaRef.current = false;
       return;
     }
@@ -141,7 +149,7 @@ function TagManager({
 
   const termo = busca.trim().toLowerCase();
 
-  const lista = allTags
+  const lista = (mostrarLixeira ? deletedTags : allTags)
     .filter((t) => !termo || tagCorresponde(t, termo))
     .sort((a, b) => {
       if (ordem !== "nome") {
@@ -175,18 +183,24 @@ function TagManager({
 
   function excluir(tag: tags) {
     const usos = totalDeUsos(tag.id);
-
     const confirmar = window.confirm(
       usos > 0
-        ? `A tag "${tag.name}" está em ${usos} ${usos === 1 ? "item" : "itens"}. Deseja excluí-la de toda a galeria?`
-        : `Deseja excluir a tag "${tag.name}"?`
+        ? `A tag "${tag.name}" está em ${usos} ${usos === 1 ? "item" : "itens"}. Ela será enviada para a lixeira e continuará associada a esses itens. Continuar?`
+        : `Enviar a tag "${tag.name}" para a lixeira?`
     );
-
     if (!confirmar) return;
-
     sujaRef.current = false;
-    onDeleteTag(tag.id);
+    void onDeleteTag(tag.id);
     setSelecionadaId(null);
+  }
+
+  function restaurar(tag: tags) {
+    void onRestoreTag(tag.id);
+  }
+
+  function excluirPermanentemente(tag: tags) {
+    if (!window.confirm(`Excluir permanentemente a tag "${tag.name}"? As associações com mídias e livros também serão removidas. Essa ação não pode ser desfeita.`)) return;
+    void onPermanentDeleteTag(tag.id);
   }
 
   async function criarCategoriaTags() {
@@ -274,10 +288,10 @@ function TagManager({
           {/* Lista de tags */}
           <aside className="flex w-72 shrink-0 flex-col pl-6 pr-4">
             <div className="mb-2 flex items-baseline justify-between">
-              <h3 className="font-Alexandria text-base font-[500]">Tags</h3>
-              <span className="text-xs text-gray-300">
-                {lista.length} de {allTags.length}
-              </span>
+              <h3 className="font-Alexandria text-base font-[500]">{mostrarLixeira ? "Lixeira" : "Tags"}</h3>
+              <button type="button" onClick={() => { selecionar(null); setMostrarLixeira((v) => !v); setBusca(""); }} className="text-xs text-gray-300 hover:text-white">
+                {mostrarLixeira ? "Ver tags" : `Lixeira (${deletedTags.length})`}
+              </button>
             </div>
 
             <input
@@ -302,7 +316,7 @@ function TagManager({
               <option value="menos">Menos usadas</option>
             </select>
 
-            <div className="mb-3 flex gap-2">
+            {!mostrarLixeira && <div className="mb-3 flex gap-2">
               <input
                 type="text"
                 autoComplete="off"
@@ -321,7 +335,7 @@ function TagManager({
               >
                 Criar
               </button>
-            </div>
+            </div>}
 
             <div
               ref={listaRef}
@@ -332,6 +346,16 @@ function TagManager({
                 <p className="py-6 text-center text-sm text-gray-300">
                   Nenhuma tag encontrada.
                 </p>
+              ) : mostrarLixeira ? (
+                deletedTags.filter((t) => !termo || tagCorresponde(t, termo)).map((tag) => (
+                  <div key={tag.id} className="flex items-center justify-between gap-2 rounded-lg px-2 py-2 hover:bg-white/5">
+                    <TagChip tag={tag} className="min-w-0 max-w-full truncate" />
+                    <div className="flex shrink-0 gap-2 text-xs">
+                      <button type="button" onClick={() => restaurar(tag)} className="text-green-300 hover:text-green-200">Restaurar</button>
+                      <button type="button" onClick={() => excluirPermanentemente(tag)} className="text-red-300 hover:text-red-200">Excluir</button>
+                    </div>
+                  </div>
+                ))
               ) : (
                 lista.map((tag) => {
                   const ativa = tag.id === selecionadaId;
@@ -360,7 +384,7 @@ function TagManager({
               )}
             </div>
 
-            <div className="mt-3 border-t border-border pt-3">
+            {!mostrarLixeira && <div className="mt-3 border-t border-border pt-3">
               <label className="mb-1 block text-xs text-gray-300">
                 Categoria das novas tags
               </label>
@@ -392,7 +416,7 @@ function TagManager({
                   </button>
                 )}
               </div>
-            </div>
+            </div>}
           </aside>
 
           <div className="my-1 w-1 shrink-0 rounded-full bg-gray-400/70" />
@@ -450,7 +474,7 @@ function TagManager({
               </>
             ) : (
               <div className="flex flex-1 items-center justify-center px-8 text-center text-sm text-gray-300">
-                {allTags.length === 0
+                {mostrarLixeira ? "Selecione uma tag na lixeira para restaurar ou excluir permanentemente." : allTags.length === 0
                   ? "Nenhuma tag ainda. Crie a primeira no campo ao lado."
                   : "Selecione uma tag na lista para editar cor, categoria, prioridade e sinônimos."}
               </div>

@@ -7,15 +7,13 @@ import MediaViewer from "./MediaViewer";
 import BatchTagModal from "./BatchTagModal";
 import type { PedidoAleatorio } from "../lib/aleatorio";
 import { useEstavel } from "../lib/useEstavel";
+import { exportarMediasZip } from "../lib/exportarZip";
 
-// Largura mínima de cada coluna; o número de colunas acompanha a janela
 const LARGURA_MIN_COLUNA = 200;
 const ESPACO_ENTRE_COLUNAS = 16;
 const MIN_COLUNAS = 4;
 const MAX_COLUNAS = 4;
 
-// Virtualização: só os cards perto da área visível ficam montados.
-// A rolagem é "arredondada" em passos para não re-renderizar a cada pixel.
 const PASSO_ROLAGEM = 300;
 const MARGEM_RENDER = 1000;
 
@@ -156,7 +154,24 @@ function Mediagrid({
 
         if (lista.length > 0) onDeleteMedias(lista);
     }
+    async function exportarSelecionadas() {
+        const lista = alvos.length > 0
+            ? alvos
+            : selectedMedia
+                ? [selectedMedia]
+                : [];
 
+        setMenu(null);
+
+        if (lista.length === 0) return;
+
+        try {
+            await exportarMediasZip(lista, "MailTag - Mídias");
+        } catch (erro) {
+            console.error("Erro ao exportar mídias:", erro);
+            alert("Não foi possível exportar as mídias.");
+        }
+    }
     useEffect(() => {
         if (!selectedMedia) {
             setVisualizando(false);
@@ -547,6 +562,12 @@ function Mediagrid({
                         {quantidade > 1 ? ` em ${quantidade}` : ""}
                     </button>
                     )}
+                    <button
+                        className="w-full rounded px-3 py-2 text-left text-white hover:bg-botao"
+                        onClick={exportarSelecionadas}
+                    >
+                        Exportar {quantidade || 1} {quantidade === 1 ? "mídia" : "mídias"} em ZIP
+                    </button>
                 </div>
             )}
 
@@ -565,4 +586,4 @@ function Mediagrid({
     );
 }
 
-export default Mediagrid;
+export default Mediagrid;

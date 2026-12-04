@@ -13,11 +13,8 @@ import { LIBRARY_ID } from "./library";
 
 const WORKER_URL = "https://mailtag-api.oririkkj.workers.dev/";
 
-// Arquivos que já sabemos estar no disco nesta sessão (chave -> URL local).
-// Evita ir ao disco (exists) toda vez que um card volta para a tela.
 const jaNoCache = new Map<string, string>();
 
-// Resposta imediata, sem promessa: undefined se ainda não foi resolvido.
 export function obterCacheSincrono(
   chave: string | null | undefined
 ): string | undefined {
@@ -133,15 +130,6 @@ async function baixarParaCache(chave: string): Promise<string> {
   return src;
 }
 
-// ---------------------------------------------------------------------------
-// Fila de downloads
-//
-// Sem limite, rolar rápido pelo grid dispara dezenas de downloads ao mesmo
-// tempo. Aqui há duas filas: a de primeiro plano (miniaturas, o que o usuário
-// está vendo) e a de segundo plano (prefetch de originais), cada uma com seu
-// limite de concorrência. A fila é LIFO: o pedido mais recente é o que está
-// na tela agora, então ele vai primeiro.
-// ---------------------------------------------------------------------------
 const MAX_PRIMEIRO_PLANO = 6;
 const MAX_SEGUNDO_PLANO = 2;
 

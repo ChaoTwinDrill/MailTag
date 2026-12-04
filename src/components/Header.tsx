@@ -60,6 +60,7 @@ type HeaderProps = {
   onChangeModo: (modo: ModoApp) => void;
   onOpenSettings: () => void;
   onAleatorio: (abrir: boolean) => void;
+  onOpenHistory: () => void;
   colecoes?: ReactNode;
 };
 
@@ -72,6 +73,7 @@ function Header({
   termos,
   onTermos,
   allTags,
+  onOpenHistory,
   userEmail,
   onLogin,
   avatarUrl,
@@ -522,7 +524,15 @@ function Header({
                     {updating ? "Atualizando..." : "Atualização disponível"}
                   </button>
                 )}
-
+                <button
+                  className="w-full rounded-md p-2 text-left hover:bg-botao"
+                  onClick={() => {
+                    setMenuAberto(false);
+                    onOpenHistory();
+                  }}
+                >
+                  Histórico de alterações
+                </button>
                 <button
                   className="w-full rounded-md p-2 text-left text-red-400 hover:bg-botao"
                   onClick={sair}

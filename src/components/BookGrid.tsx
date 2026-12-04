@@ -9,6 +9,7 @@ import TagSearch from "./TagSearch";
 import CapaLivro from "./CapaLivro";
 import { FaBook, FaCheck, FaTimes } from "react-icons/fa";
 import type { PedidoAleatorio } from "../lib/aleatorio";
+import { exportarLivroZip } from "../lib/exportarZip";
 import { useEstavel } from "../lib/useEstavel";
 type BookGridProps = {
   livros: Book[];
@@ -288,7 +289,24 @@ function BookGrid({
 
     if (alvo.length > 0) onDeleteBooks(alvo);
   }
+  async function exportarLivroSelecionado() {
+      const livro = alvos[0];
 
+      setMenu(null);
+
+      if (!livro) return;
+
+      try {
+          await exportarLivroZip(livro);
+      } catch (erro) {
+          console.error("Erro ao exportar livro:", erro);
+          alert(
+              erro instanceof Error
+                  ? erro.message
+                  : "Não foi possível exportar o livro."
+          );
+      }
+  }
   function tocarDaFila(id: string) {
     fila.tocar(id);
     abrirLeitor(id, true);
@@ -556,7 +574,7 @@ useEffect(() => {
             Copiar tags
           </button>
         )}
-
+        
         {copiedTagCount > 0 && (
           <button
             className="w-full rounded px-3 py-2 text-left text-white hover:bg-botao"
@@ -568,6 +586,14 @@ useEffect(() => {
             Colar {copiedTagCount} {copiedTagCount === 1 ? "tag" : "tags"}
             {quantidade > 1 ? ` em ${quantidade}` : ""}
           </button>
+        )}
+        {quantidade === 1 && (
+            <button
+                className="w-full rounded px-3 py-2 text-left text-white hover:bg-botao"
+                onClick={exportarLivroSelecionado}
+            >
+                Exportar livro em ZIP
+            </button>
         )}
        </div>
       )}
@@ -623,4 +649,4 @@ useEffect(() => {
   );
 }
 
-export default BookGrid;
+export default BookGrid;

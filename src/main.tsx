@@ -47,6 +47,8 @@ import {
 import ColecoesMenu from "./components/ColecoesMenu.tsx";
 import { lerColecoes, salvarColecoes, type Colecao } from "./lib/colecoes";
 import { aplicarTermos, itemDeLivro, itemDeMidia, type ContextoBusca, type Termo,} from "./lib/busca";
+import History from "./components/History.tsx";
+
 
 import "./global.css";
 import ImportProgress from "./components/ImportProgress.tsx";
@@ -237,6 +239,7 @@ function App() {
   const [updating, setUpdating] = useState(false);
   const [availableUpdate, setAvailableUpdate] = useState<Update | null>(null);
   const [todasTags, setTodasTags] = useState<tags[]>([]);
+  const [tagsExcluidas, setTagsExcluidas] = useState<tags[]>([]);
   const [mostrarAuth, setMostrarAuth] = useState(false);
   const [user, setUser] = useState<User | null>(null);
   const [verificandoSessao, setVerificandoSessao] = useState(true);
@@ -247,8 +250,8 @@ function App() {
   const [filtrosAbertos, setFiltrosAbertos] = useState(false);
   const [avatar, setAvatar] = useState<string | null>(null);
   const [gerenciadorAberto, setGerenciadorAberto] = useState(false);
-  // Tag recém-criada ao digitar: o gerenciador abre já com ela para editar
   const [tagParaEditar, setTagParaEditar] = useState<string | null>(null);
+  const [historicoAberto, setHistoricoAberto] = useState(false);
 
   function pedirEdicaoDaTag(id: string) {
     setTagParaEditar(id);
@@ -452,6 +455,68 @@ const categoriaPadrao =
         return () => clearInterval(intervalo);
       }, []);
 
+      type RegistroHistorico = {
+        action: string;
+        description: string;
+        entity_type: string;
+        entity_id?: string | null;
+      };
+
+      async function registrarHistorico({
+        action,
+        description,
+        entity_type,
+        entity_id = null,
+      }: RegistroHistorico) {
+        try {
+          // Registra a alteração
+          const { error } = await supabase
+            .from("change_history")
+            .insert({
+              library_id: LIBRARY_ID,
+              action,
+              description,
+              entity_type,
+              entity_id,
+              user_id: user?.id ?? null,
+              user_name:
+                user?.user_metadata?.full_name ||
+                user?.user_metadata?.name ||
+                null,
+              user_email: user?.email ?? null,
+            });
+
+          if (error) throw error;
+
+          // Busca os registros que ultrapassam o limite de 200
+          const { data: antigos, error: erroConsulta } = await supabase
+            .from("change_history")
+            .select("id")
+            .eq("library_id", LIBRARY_ID)
+            .order("created_at", { ascending: false })
+            .order("id", { ascending: false })
+            .range(200, 999);
+
+          if (erroConsulta) throw erroConsulta;
+
+          // Remove os registros excedentes
+          if (antigos && antigos.length > 0) {
+            const ids = antigos.map((registro) => registro.id);
+
+            const { error: erroExclusao } = await supabase
+              .from("change_history")
+              .delete()
+              .eq("library_id", LIBRARY_ID)
+              .in("id", ids);
+
+            if (erroExclusao) throw erroExclusao;
+          }
+        } catch (erro) {
+          console.error("Erro ao registrar histórico:", erro);
+        }
+      }
+
+
           // Excluir mídia
     async function removerMedias(lista: Media[]) {
       if (lista.length === 0) return;
@@ -515,7 +580,14 @@ const categoriaPadrao =
 
         await removerDoCache(apagadas.flatMap((m) => [m.r2Key, m.thumbnailR2Key]));
       }
-
+      for (const media of apagadas) {
+        await registrarHistorico({
+          action: "media_deleted",
+          description: `Mídia "${media.name}" excluída`,
+          entity_type: "media",
+          entity_id: media.id,
+        });
+      }
       if (falhouNoBanco) {
         alert(
           apagadas.length > 0
@@ -642,7 +714,14 @@ const categoriaPadrao =
 
   const removidos = new Set(ids);
   setLivros((atuais) => atuais.filter((l) => !removidos.has(l.id)));
-
+  for (const livro of lista) {
+    await registrarHistorico({
+      action: "book_deleted",
+      description: `Livro "${livro.name}" excluído`,
+      entity_type: "book",
+      entity_id: livro.id,
+    });
+  }
   await removerDoCache(arquivos.flatMap((a) => [a.r2_key, a.thumbnail_r2_key]));
 
   // Arquivos na nuvem: 5 por vez, e se algum falhar só avisa no final
@@ -1008,7 +1087,7 @@ async function definirMidiaAnterior(midiaId: string, anteriorId: string | null) 
             // A ordenação mantém as páginas estáveis entre as consultas.
             // A checagem da galeria roda junto com as outras, sem somar
             // mais uma ida ao servidor antes delas.
-            const [respostaGaleria, midias, associacoes, tagsBanco] = await Promise.all([
+            const [respostaGaleria, midias, associacoes, tagsBanco, tagsNaLixeira] = await Promise.all([
               supabase
                 .from("libraries")
                 .select("id, name")
@@ -1043,6 +1122,15 @@ async function definirMidiaAnterior(midiaId: string, anteriorId: string | null) 
                   .order("id")
                   .range(de, ate)
               ),
+              buscarTodos((de, ate) =>
+                supabase
+                  .from("tags")
+                  .select("*")
+                  .eq("library_id", LIBRARY_ID)
+                  .not("deleted_at", "is", null)
+                  .order("deleted_at", { ascending: false })
+                  .range(de, ate)
+              ),
             ]);
 
             if (cancelado) return;
@@ -1072,6 +1160,7 @@ async function definirMidiaAnterior(midiaId: string, anteriorId: string | null) 
           }));
 
             setTodasTags(tagsConvertidas);
+            setTagsExcluidas(tagsNaLixeira.map(converterTag));
             setMedias(midiasConvertidas);
             setSelectedMedia(null);
             setGaleriaCarregada(true);
@@ -1795,68 +1884,139 @@ async function adicionarTagAosLivros(livroIds: string[], nomeTag: string) {
         });
       }
 
-        //exclui tag
+        // Envia a tag para a lixeira sem remover suas associações.
         async function excluirTag(tagId: string) {
           try {
-            const { data: associacoes, error: erroAssociacoes } = await supabase
-              .from("media_tags")
-              .delete()
-              .eq("library_id", LIBRARY_ID)
-              .eq("tag_id", tagId)
-              .select();
-
-            console.log("Associações removidas:", { associacoes, erroAssociacoes });
-            if (erroAssociacoes) throw erroAssociacoes;
-            const { error: erroTagsLivros } = await supabase
-              .from("book_tags")
-              .delete()
-              .eq("library_id", LIBRARY_ID)
-              .eq("tag_id", tagId);
-
-            if (erroTagsLivros) throw erroTagsLivros;
-            
-
             const { data, error } = await supabase
               .from("tags")
-              .delete()
+              .update({ deleted_at: new Date().toISOString() })
               .eq("library_id", LIBRARY_ID)
               .eq("id", tagId)
-              .select();
-            console.log("Tag excluída:", { data, error });
-
+              .is("deleted_at", null)
+              .select()
+              .single();
             if (error) throw error;
-
-            if (!data || data.length === 0) {
-              throw new Error("A tag não foi encontrada ou a exclusão foi bloqueada.");
-            }
-
-            setTodasTags((atuais) => atuais.filter((tag) => tag.id !== tagId));
-
-            setMedias((atuais) =>
-              atuais.map((media) => ({
-                ...media,
-                tags: media.tags.filter((tag) => tag.id !== tagId),
-              }))
-            );
-            setLivros((atuais) =>
-              atuais.map((livro) => ({
-                ...livro,
-                tagIds: livro.tagIds.filter((id) => id !== tagId),
-              }))
-            );
-            setSelectedMedia((atual) =>
-              atual
-                ? {
-                    ...atual,
-                    tags: atual.tags.filter((tag) => tag.id !== tagId),
-                  }
-                : atual
-            );
+            const tag = converterTag(data);
+            setTodasTags((atuais) => atuais.filter((t) => t.id !== tagId));
+            setTagsExcluidas((atuais) => [tag, ...atuais.filter((t) => t.id !== tagId)]);
+            await registrarHistorico({
+              action: "tag_deleted",
+              description: `Tag "${tag.name}" enviada para a lixeira`,
+              entity_type: "tag",
+              entity_id: tag.id,
+            });
           } catch (erro) {
-            console.error("Erro ao excluir tag:", erro);
-            alert("Não foi possível excluir a tag. Verifique o console.");
+            console.error("Erro ao enviar tag para a lixeira:", erro);
+            alert("Não foi possível enviar a tag para a lixeira.");
           }
         }
+
+        async function restaurarTag(tagId: string) {
+        try {
+          const { data, error } = await supabase
+            .from("tags")
+            .update({ deleted_at: null })
+            .eq("library_id", LIBRARY_ID)
+            .eq("id", tagId)
+            .not("deleted_at", "is", null)
+            .select()
+            .single();
+
+          if (error) throw error;
+
+          const tag = converterTag(data);
+
+          // Busca as associações que foram preservadas na lixeira.
+          const { data: associacoes, error: erroAssociacoes } = await supabase
+            .from("media_tags")
+            .select("media_id")
+            .eq("library_id", LIBRARY_ID)
+            .eq("tag_id", tagId);
+
+          if (erroAssociacoes) throw erroAssociacoes;
+
+          const mediaIds = new Set(
+            (associacoes ?? []).map((associacao) => associacao.media_id)
+          );
+
+          setMedias((atuais) =>
+            atuais.map((media) =>
+              mediaIds.has(media.id) &&
+              !media.tags.some((t) => t.id === tagId)
+                ? { ...media, tags: [...media.tags, tag] }
+                : media
+            )
+          );
+
+          setSelectedMedia((atual) =>
+            atual && mediaIds.has(atual.id) &&
+            !atual.tags.some((t) => t.id === tagId)
+              ? { ...atual, tags: [...atual.tags, tag] }
+              : atual
+          );
+
+          setTagsExcluidas((atuais) =>
+            atuais.filter((t) => t.id !== tagId)
+          );
+
+          setTodasTags((atuais) => [
+            tag,
+            ...atuais.filter((t) => t.id !== tagId),
+          ]);
+          await registrarHistorico({
+            action: "tag_restored",
+            description: `Tag "${tag.name}" restaurada`,
+            entity_type: "tag",
+            entity_id: tag.id,
+          });
+        } catch (erro) {
+          console.error("Erro ao restaurar tag:", erro);
+          alert("Não foi possível restaurar a tag.");
+        }
+      }
+
+        async function excluirTagPermanentemente(tagId: string) {
+          try {
+            // As associações só são removidas nesta exclusão definitiva.
+            const { error: erroMidias } = await supabase
+              .from("media_tags").delete()
+              .eq("library_id", LIBRARY_ID).eq("tag_id", tagId);
+            if (erroMidias) throw erroMidias;
+
+            const { error: erroLivros } = await supabase
+              .from("book_tags").delete()
+              .eq("library_id", LIBRARY_ID).eq("tag_id", tagId);
+            if (erroLivros) throw erroLivros;
+
+            const { data, error } = await supabase
+              .from("tags").delete()
+              .eq("library_id", LIBRARY_ID).eq("id", tagId)
+              .not("deleted_at", "is", null).select();
+            if (error) throw error;
+            if (!data?.length) throw new Error("Tag não encontrada na lixeira.");
+
+            setTagsExcluidas((atuais) => atuais.filter((t) => t.id !== tagId));
+            setMedias((atuais) => atuais.map((media) => ({
+              ...media, tags: media.tags.filter((tag) => tag.id !== tagId),
+            })));
+            setLivros((atuais) => atuais.map((livro) => ({
+              ...livro, tagIds: livro.tagIds.filter((id) => id !== tagId),
+            })));
+            setSelectedMedia((atual) => atual ? {
+              ...atual, tags: atual.tags.filter((tag) => tag.id !== tagId),
+            } : atual);
+            await registrarHistorico({
+              action: "tag_permanently_deleted",
+              description: `Tag "${data[0].name}" excluída permanentemente`,
+              entity_type: "tag",
+              entity_id: tagId,
+            });
+          } catch (erro) {
+            console.error("Erro ao excluir tag permanentemente:", erro);
+            alert("Não foi possível excluir a tag permanentemente. Verifique o console.");
+          }
+        }
+
 
 
         async function personalizarTag(
@@ -1901,7 +2061,16 @@ async function adicionarTagAosLivros(livroIds: string[], nomeTag: string) {
             if (error) throw error;
 
             const tagAtualizada = converterTag(data);
+            const tagAnterior = todasTags.find((tag) => tag.id === tagId);
 
+              if (tagAnterior && tagAnterior.name !== tagAtualizada.name) {
+                await registrarHistorico({
+                  action: "tag_renamed",
+                  description: `Tag "${tagAnterior.name}" renomeada para "${tagAtualizada.name}"`,
+                  entity_type: "tag",
+                  entity_id: tagId,
+                });
+              }
               setTodasTags((atuais) =>
                 atuais.map((tag) =>
                   tag.id === tagId ? tagAtualizada : tag
@@ -2213,6 +2382,7 @@ useEffect(() => {
         onBuscaTagIds={setBuscaTagIds}
         avatarUrl={avatar}
         allTags={todasTags}
+        onOpenHistory={() => setHistoricoAberto(true)}
         userEmail={user?.email ?? null}
         onLogin={() => setMostrarAuth(true)}
         updateAvailable={updateAvailable}
@@ -2332,6 +2502,9 @@ useEffect(() => {
         }}
         onCustomizeTag={personalizarTag}
         onDeleteTag={excluirTag}
+        deletedTags={tagsExcluidas}
+        onRestoreTag={restaurarTag}
+        onPermanentDeleteTag={excluirTagPermanentemente}
         onCreateCategory={criarTagCategoria}
         categoriaPadraoId={categoriaPadrao?.id ?? null}
         onChangeAutoTags={definirTagsAutomaticas}
@@ -2347,7 +2520,10 @@ useEffect(() => {
       discretoLink={linkDiscreto}
       onChangeDiscretoLink={alterarLinkDiscreto}
       />}
-
+      <History
+        aberto={historicoAberto}
+        onClose={() => setHistoricoAberto(false)}
+      />
 
       <CreateBook
         arquivosIniciais={arquivosParaLivro}
