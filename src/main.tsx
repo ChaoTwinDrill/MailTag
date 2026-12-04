@@ -2,6 +2,7 @@ import { obterArquivoCacheado, removerDoCache } from "./lib/cache";
 import { useState, useEffect, useMemo, useRef } from "react";
 import type { User } from "@supabase/supabase-js";
 import ReactDOM from "react-dom/client";
+import TelaCarregando from "./components/TelaCarregando.tsx";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import CreateBook from "./components/CreateBook.tsx";
 import BookFilterPanel from "./components/BookFilterPanel";
@@ -105,23 +106,39 @@ type Linha = Record<string, any>;
   ) => PromiseLike<{ data: T[] | null; error: unknown }>
 ): Promise<T[]> {
   const TAMANHO_PAGINA = 1000;
+  const PAGINAS_EM_PARALELO = 6;
   const todos: T[] = [];
 
-  for (let inicio = 0; ; inicio += TAMANHO_PAGINA) {
-    const { data, error } = await consulta(
-      inicio,
-      inicio + TAMANHO_PAGINA - 1
+  // A primeira página vai sozinha: tabelas pequenas (tags, por exemplo)
+  // terminam aqui, sem consultas à toa.
+  const primeira = await consulta(0, TAMANHO_PAGINA - 1);
+
+  if (primeira.error) throw primeira.error;
+  if (!primeira.data) return todos;
+
+  todos.push(...primeira.data);
+
+  if (primeira.data.length < TAMANHO_PAGINA) return todos;
+
+  // O resto vem em lotes paralelos, em vez de uma página por vez.
+  // A ordem das páginas é mantida ao juntar os resultados.
+  for (let pagina = 1; ; pagina += PAGINAS_EM_PARALELO) {
+    const lote = await Promise.all(
+      Array.from({ length: PAGINAS_EM_PARALELO }, (_, k) => {
+        const inicio = (pagina + k) * TAMANHO_PAGINA;
+        return consulta(inicio, inicio + TAMANHO_PAGINA - 1);
+      })
     );
 
-    if (error) throw error;
-    if (!data) break;
+    for (const { data, error } of lote) {
+      if (error) throw error;
+      if (!data) return todos;
 
-    todos.push(...data);
+      todos.push(...data);
 
-    if (data.length < TAMANHO_PAGINA) break;
+      if (data.length < TAMANHO_PAGINA) return todos;
+    }
   }
-
-  return todos;
 }
 async function carregarLivros(): Promise<Book[]> {
   const [livros, associacoes, paginas] = await Promise.all([
@@ -230,6 +247,13 @@ function App() {
   const [filtrosAbertos, setFiltrosAbertos] = useState(false);
   const [avatar, setAvatar] = useState<string | null>(null);
   const [gerenciadorAberto, setGerenciadorAberto] = useState(false);
+  // Tag recém-criada ao digitar: o gerenciador abre já com ela para editar
+  const [tagParaEditar, setTagParaEditar] = useState<string | null>(null);
+
+  function pedirEdicaoDaTag(id: string) {
+    setTagParaEditar(id);
+    setGerenciadorAberto(true);
+  }
   const todasTagsRef = useRef<tags[]>([]);
   const [modo, setModo] = useState<ModoApp>("imagens");
   const [livros, setLivros] = useState<Book[]>([]);
@@ -981,18 +1005,15 @@ async function definirMidiaAnterior(midiaId: string, anteriorId: string | null) 
           setErroCarregamento(null);
 
           try {
-            const { data: galeria, error: erroGaleria } = await supabase
-              .from("libraries")
-              .select("id, name")
-              .eq("id", LIBRARY_ID)
-              .single();
-
-            if (erroGaleria) throw erroGaleria;
-
-            console.log("Galeria carregada:", galeria);
-
-            // A ordenação mantém as páginas estáveis entre as consultas
-            const [midias, associacoes, tagsBanco] = await Promise.all([
+            // A ordenação mantém as páginas estáveis entre as consultas.
+            // A checagem da galeria roda junto com as outras, sem somar
+            // mais uma ida ao servidor antes delas.
+            const [respostaGaleria, midias, associacoes, tagsBanco] = await Promise.all([
+              supabase
+                .from("libraries")
+                .select("id, name")
+                .eq("id", LIBRARY_ID)
+                .single(),
               buscarTodos((de, ate) =>
                 supabase
                   .from("medias")
@@ -1025,6 +1046,10 @@ async function definirMidiaAnterior(midiaId: string, anteriorId: string | null) 
             ]);
 
             if (cancelado) return;
+
+            if (respostaGaleria.error) throw respostaGaleria.error;
+
+            console.log("Galeria carregada:", respostaGaleria.data);
 
            const tagsConvertidas: tags[] = tagsBanco.map(converterTag);
 
@@ -1376,6 +1401,7 @@ async function definirMidiaAnterior(midiaId: string, anteriorId: string | null) 
         }
 
         tagExistente = data;
+        pedirEdicaoDaTag(data.id);
       }
 
       const novaTag = converterTag(tagExistente);
@@ -1476,6 +1502,7 @@ async function definirMidiaAnterior(midiaId: string, anteriorId: string | null) 
             }
 
             tagExistente = data;
+            pedirEdicaoDaTag(data.id);
           }
 
           const tag = converterTag(tagExistente);
@@ -1553,6 +1580,7 @@ async function adicionarTagAosLivros(livroIds: string[], nomeTag: string) {
     }
 
     tagExistente = data;
+    pedirEdicaoDaTag(data.id);
   }
 
   const tag = converterTag(tagExistente);
@@ -1704,6 +1732,7 @@ async function adicionarTagAosLivros(livroIds: string[], nomeTag: string) {
     }
 
     tagExistente = data;
+    pedirEdicaoDaTag(data.id);
   }
 
   const tag = converterTag(tagExistente);
@@ -2163,8 +2192,12 @@ useEffect(() => {
       );
     }
   // Estados de carregamento
-  if (verificandoSessao || (user && !galeriaCarregada)) {
-    return <p className="text-white">Carregando...</p>;
+  if (verificandoSessao) {
+    return <TelaCarregando texto="Entrando..." />;
+  }
+
+  if (user && !galeriaCarregada) {
+    return <TelaCarregando texto="Carregando sua galeria..." />;
   }
 
   // Tela de autenticação
@@ -2292,7 +2325,11 @@ useEffect(() => {
         allTags={todasTags}
         medias={medias}
         livros={livros}
-        onClose={() => setGerenciadorAberto(false)}
+        editarTagId={tagParaEditar}
+        onClose={() => {
+          setGerenciadorAberto(false);
+          setTagParaEditar(null);
+        }}
         onCustomizeTag={personalizarTag}
         onDeleteTag={excluirTag}
         onCreateCategory={criarTagCategoria}

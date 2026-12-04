@@ -553,8 +553,6 @@ export async function importarArquivo(
     } catch (erroCache) {
       console.error("Não foi possível copiar o original para o cache:", erroCache);
     }
-    const { data: sessaoAtual } = await supabase.auth.getSession();
-    const criadoPor = sessaoAtual.session?.user.id ?? null;
     const midia: Media = {
       id,
       libraryId: LIBRARY_ID,

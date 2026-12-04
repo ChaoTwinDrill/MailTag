@@ -1,7 +1,7 @@
 import {useEffect,  useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent,} from "react";
-import {FaExpand, FaPause, FaPlay, FaVolumeDown, FaVolumeMute, FaVolumeUp,} from "react-icons/fa";
+import {FaExpand, FaPause, FaPlay, FaRedo, FaVolumeDown, FaVolumeMute, FaVolumeUp,} from "react-icons/fa";
 import { formatarDuracao } from "../lib/duracao";
-import {assinarPreferenciaVolume, lerPreferenciaVolume,salvarPreferenciaVolume,} from "../lib/videPrefs";
+import {assinarPreferenciaVolume, lerPreferenciaVolume, lerRepetir, salvarPreferenciaVolume, salvarRepetir,} from "../lib/videPrefs";
 
 type VideoPlayerProps = {
   src?: string;
@@ -90,6 +90,7 @@ export default function VideoPlayer({
   const [volume, setVolume] = useState(() => lerPreferenciaVolume().volume);
   const [mudo, setMudo] = useState(() => lerPreferenciaVolume().mudo);
   const [velocidade, setVelocidade] = useState(1);
+  const [repetir, setRepetir] = useState(lerRepetir);
   const [ativo, setAtivo] = useState(true);
 
   const visivel = ativo || !tocando;
@@ -301,6 +302,7 @@ export default function VideoPlayer({
         autoPlay={autoPlay}
         preload="metadata"
         playsInline
+        loop={repetir}
         onClick={alternar}
         onDoubleClick={onExpandir}
         onPlay={aoTocar}
@@ -376,6 +378,18 @@ export default function VideoPlayer({
           <div className="ml-auto flex items-center gap-3">
             <button
               type="button"
+              title={repetir ? "Repetir: ligado" : "Repetir: desligado"}
+              onClick={() => {
+                salvarRepetir(!repetir);
+                setRepetir(!repetir);
+              }}
+              className={`${botao} ${repetir ? "text-botao-claro" : "opacity-50"}`}
+            >
+              <FaRedo className="h-3.5 w-3.5" />
+            </button>
+
+            <button
+              type="button"
               title="Velocidade"
               onClick={trocarVelocidade}
               className={`${botao} font-Alexandria text-xs font-[700]`}
@@ -398,4 +412,4 @@ export default function VideoPlayer({
       </div>
     </div>
   );
-}
+}

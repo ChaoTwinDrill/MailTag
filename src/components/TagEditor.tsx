@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { tags } from "./types/tag";
 import TagMultiSelect from "./TagMultiSelect";
 import { FaTimes } from "react-icons/fa";
@@ -20,7 +20,12 @@ type TagEditorProps = {
 ) => void | Promise<void>;
   onChangeAutoTags: (tagId: string, ids: string[]) => void | Promise<void>;
   onCreateCategory: (nome: string) => Promise<tags | null>;
-  onBack: () => void;
+  // Excluir a tag (quem chama confirma e fecha)
+  onDelete?: () => void;
+  // Avisa se há alterações ainda não salvas
+  onDirtyChange?: (suja: boolean) => void;
+  // Foca e seleciona o nome ao abrir (tag recém-criada)
+  focarNome?: boolean;
 };
 
 const classeCampo =
@@ -32,7 +37,9 @@ export default function TagEditor({
   onSave,
   onChangeAutoTags,
   onCreateCategory,
-  onBack,
+  onDelete,
+  onDirtyChange,
+  focarNome = false,
 }: TagEditorProps) {
   const [nome, setNome] = useState(tag.name);
   const [cor, setCor] = useState(tag.color ?? "#6366f1");
@@ -46,11 +53,47 @@ export default function TagEditor({
   const [criandoCategoria, setCriandoCategoria] = useState(false);    
   const [aliases, setAliases] = useState<string[]>(tag.aliases ?? []);
   const [novoAlias, setNovoAlias] = useState("");
+  const [salvando, setSalvando] = useState(false);
   const temFilhas = allTags.some((t) => t.parentTagId === tag.id);
 
   const categorias = allTags
     .filter((t) => t.parentTagId === null && t.id !== tag.id)
     .sort((a, b) => a.name.localeCompare(b.name, "pt-BR"));
+
+  const aliasesOriginais = tag.aliases ?? [];
+
+  const suja =
+    nome.trim() !== tag.name ||
+    cor !== (tag.color ?? "#6366f1") ||
+    corTexto !== (tag.textColor ?? "#ffffff") ||
+    temBorda !== tag.hasBorder ||
+    (temBorda && corBorda !== (tag.borderColor ?? "#ffffff")) ||
+    parentTagId !== tag.parentTagId ||
+    prioridade.trim() !== (tag.priority?.toString() ?? "") ||
+    autoIds.length !== tag.autoTagIds.length ||
+    autoIds.some((id) => !tag.autoTagIds.includes(id)) ||
+    aliases.length !== aliasesOriginais.length ||
+    aliases.some((a, i) => a !== aliasesOriginais[i]);
+
+  useEffect(() => {
+    onDirtyChange?.(suja);
+  }, [suja]);
+
+  // Ao sair do editor, não deixa o aviso "preso"
+  useEffect(() => () => onDirtyChange?.(false), []);
+
+  function desfazer() {
+    setNome(tag.name);
+    setCor(tag.color ?? "#6366f1");
+    setCorTexto(tag.textColor ?? "#ffffff");
+    setTemBorda(tag.hasBorder);
+    setCorBorda(tag.borderColor ?? "#ffffff");
+    setParentTagId(tag.parentTagId);
+    setPrioridade(tag.priority?.toString() ?? "");
+    setAutoIds(tag.autoTagIds);
+    setAliases(tag.aliases ?? []);
+    setNovoAlias("");
+  }
 
   async function salvar() {
     const nomeLimpo = nome.trim();
@@ -68,41 +111,31 @@ export default function TagEditor({
       return;
       }
 
-      await onSave(
-        tag.id,
-        nomeLimpo,
-        cor,
-        corTexto,
-        temBorda,
-        corBorda,
-        parentTagId,
-        Number.isFinite(numero) ? numero : null,
-        aliases
-      );
-        
-    
+      setSalvando(true);
 
+      try {
+        await onSave(
+          tag.id,
+          nomeLimpo,
+          cor,
+          corTexto,
+          temBorda,
+          corBorda,
+          parentTagId,
+          Number.isFinite(numero) ? numero : null,
+          aliases
+        );
 
-    await onSave(
-      tag.id,
-      nomeLimpo,
-      cor,
-      corTexto,
-      temBorda,
-      corBorda,
-      parentTagId,
-      Number.isFinite(numero) ? numero : null
-    );
+        const mudou =
+          autoIds.length !== tag.autoTagIds.length ||
+          autoIds.some((id) => !tag.autoTagIds.includes(id));
 
-    const mudou =
-      autoIds.length !== tag.autoTagIds.length ||
-      autoIds.some((id) => !tag.autoTagIds.includes(id));
-
-    if (mudou) {
-      await onChangeAutoTags(tag.id, autoIds);
-    }
-
-    onBack();
+        if (mudou) {
+          await onChangeAutoTags(tag.id, autoIds);
+        }
+      } finally {
+        setSalvando(false);
+      }
   }
   function adicionarAlias() {
       const texto = novoAlias.trim();
@@ -162,12 +195,14 @@ export default function TagEditor({
 
 
   return (
-    <div className="overflow-y-auto p-4 pt-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+    <div className="flex min-h-0 flex-1 flex-col">
+    <div className="min-h-0 flex-1 overflow-y-auto px-6 py-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
       <label className="mb-2 block text-sm text-gray-300">Nome</label>
       <input
         value={nome}
         autoComplete="off"
-        autoFocus
+        autoFocus={focarNome}
+        onFocus={(e) => focarNome && e.currentTarget.select()}
         onChange={(e) => setNome(e.target.value)}
         onKeyDown={(e) => e.key === "Enter" && salvar()}
         className={`${classeCampo} mb-5`}
@@ -345,21 +380,39 @@ export default function TagEditor({
         {nome || "Nome da tag"}
       </span>
 
-      <div className="flex justify-end gap-2">
-        <button
-          type="button"
-          onClick={onBack}
-          className="rounded-md bg-botao px-4 py-2 hover:brightness-110"
-        >
-          Voltar
-        </button>
-        <button
-          type="button"
-          onClick={salvar}
-          className="rounded-md bg-botao-claro px-4 py-2 text-fundo hover:brightness-110"
-        >
-          Salvar
-        </button>
+      </div>
+
+      <div className="flex items-center justify-between gap-2 border-t border-border px-6 py-3">
+        {onDelete ? (
+          <button
+            type="button"
+            onClick={onDelete}
+            className="rounded-md bg-botao px-4 py-2 text-red-400 hover:brightness-110"
+          >
+            Excluir tag
+          </button>
+        ) : (
+          <span />
+        )}
+
+        <div className="flex gap-2">
+          <button
+            type="button"
+            onClick={desfazer}
+            disabled={!suja || salvando}
+            className="rounded-md bg-botao px-4 py-2 hover:brightness-110 disabled:opacity-40"
+          >
+            Desfazer
+          </button>
+          <button
+            type="button"
+            onClick={salvar}
+            disabled={!suja || salvando}
+            className="rounded-md bg-botao-claro px-4 py-2 text-fundo hover:brightness-110 disabled:opacity-40"
+          >
+            {salvando ? "Salvando..." : "Salvar"}
+          </button>
+        </div>
       </div>
     </div>
   );

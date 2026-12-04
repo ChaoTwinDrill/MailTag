@@ -1,12 +1,16 @@
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import type { Media } from "./types/media";
-import { obterArquivoCacheado } from "../lib/cache";
+import { obterArquivoCacheado, obterCacheSincrono } from "../lib/cache";
 import { FaCheck, FaPlay } from "react-icons/fa";
 import { formatarDuracao } from "../lib/duracao";
 // Originais de até este tamanho são baixados em segundo plano
 // quando o mouse fica sobre o card, para abrirem rápido ao clicar.
-const LIMITE_PREFETCH_BYTES = 30 * 1024 * 1024;
-const ATRASO_PREFETCH_MS = 250;
+const LIMITE_PREFETCH_BYTES = 10 * 1024 * 1024;
+// Atraso maior evita disparar downloads só de passar o mouse pelo grid.
+const ATRASO_PREFETCH_MS = 450;
+// Vídeos de até este tamanho tocam (mudos) na miniatura ao passar o mouse.
+// O arquivo vai para o cache local, então da segunda vez é instantâneo.
+const LIMITE_PREVIEW_BYTES = 40 * 1024 * 1024;
 
 interface MediaCardProps {
     media: Media;
@@ -14,59 +18,71 @@ interface MediaCardProps {
     onContextMenu: (media: Media, x: number, y: number) => void;
     selected: boolean;
     onOpen: (media: Media) => void;
-    
+    // Posição e tamanho dentro da grade virtualizada (em px)
+    left: number;
+    top: number;
+    width: number;
+    height: number;
 }
 
+// O Mediagrid só monta os cards que estão perto da tela, então o card
+// carrega a miniatura ao montar e a libera ao desmontar.
 function MediaCard({
     media,
     onSelectMedia,
     onContextMenu,
     selected,
     onOpen,
+    left,
+    top,
+    width,
+    height,
 }: MediaCardProps) {
-    const cardRef = useRef<HTMLDivElement>(null);
     const prefetchRef = useRef<number | null>(null);
-    const [imagem, setImagem] = useState(media.thumbnailSrc);
-    const [pronta, setPronta] = useState(false);
+    const emHoverRef = useRef(false);
+    const [previewSrc, setPreviewSrc] = useState<string | null>(null);
+    const [previewTocando, setPreviewTocando] = useState(false);
+    const chave = media.thumbnailR2Key;
     const eVideo = media.mimeType?.startsWith("video/");
-    // Reserva o espaço do card antes da miniatura carregar,
-    // evitando que o layout em colunas "pule" durante o scroll.
-    const proporcao =
-        media.width && media.height
-            ? `${media.width} / ${media.height}`
-            : null;
+
+    // Se a miniatura já foi baixada nesta sessão, aparece sem esperar nada
+    const [imagem, setImagem] = useState(
+        () => media.thumbnailSrc || obterCacheSincrono(chave) || ""
+    );
+    const [pronta, setPronta] = useState(
+        () => !media.thumbnailSrc && Boolean(obterCacheSincrono(chave))
+    );
 
     useEffect(() => {
-        setImagem(media.thumbnailSrc);
+        if (media.thumbnailSrc) {
+            setImagem(media.thumbnailSrc);
+            return;
+        }
 
-        if (media.thumbnailSrc || !media.thumbnailR2Key) return;
+        if (!chave) return;
 
-        let cancelado = false;
+        const jaBaixada = obterCacheSincrono(chave);
 
-        const observer = new IntersectionObserver(
-            (entradas) => {
-                if (entradas.some((entrada) => entrada.isIntersecting)) {
-                    observer.disconnect();
+        if (jaBaixada) {
+            setImagem(jaBaixada);
+            return;
+        }
 
-                    obterArquivoCacheado(media.thumbnailR2Key!)
-                        .then((src) => {
-                            if (!cancelado) setImagem(src);
-                        })
-                        .catch((erro) => {
-                            console.error("Erro ao carregar miniatura:", erro);
-                        });
+        // Se o card sair da tela antes do download começar, ele sai da fila
+        const controle = new AbortController();
+
+        obterArquivoCacheado(chave, { sinal: controle.signal })
+            .then((src) => {
+                if (!controle.signal.aborted) setImagem(src);
+            })
+            .catch((erro) => {
+                if (!controle.signal.aborted) {
+                    console.error("Erro ao carregar miniatura:", erro);
                 }
-            },
-            { rootMargin: "300px" }
-        );
+            });
 
-        if (cardRef.current) observer.observe(cardRef.current);
-
-        return () => {
-            cancelado = true;
-            observer.disconnect();
-        };
-    }, [media.thumbnailR2Key, media.thumbnailSrc]);
+        return () => controle.abort();
+    }, [chave, media.thumbnailSrc]);
 
     useEffect(() => {
         return () => {
@@ -77,14 +93,45 @@ function MediaCard({
     }, []);
 
     function iniciarPrefetch() {
+        emHoverRef.current = true;
+
+        if (eVideo) {
+            if (media.size > LIMITE_PREVIEW_BYTES) return;
+
+            prefetchRef.current = window.setTimeout(() => {
+                const pronto = media.src || obterCacheSincrono(media.r2Key);
+
+                if (pronto) {
+                    setPreviewSrc(pronto);
+                    return;
+                }
+
+                obterArquivoCacheado(media.r2Key, { segundoPlano: true })
+                    .then((src) => {
+                        // O mouse pode ter saído enquanto baixava
+                        if (emHoverRef.current) setPreviewSrc(src);
+                    })
+                    .catch(() => {});
+            }, ATRASO_PREFETCH_MS);
+
+            return;
+        }
+
         if (media.src || media.size > LIMITE_PREFETCH_BYTES) return;
 
         prefetchRef.current = window.setTimeout(() => {
-            obterArquivoCacheado(media.r2Key).catch(() => {});
+            obterArquivoCacheado(media.r2Key, { segundoPlano: true }).catch(
+                () => {}
+            );
         }, ATRASO_PREFETCH_MS);
     }
 
     function cancelarPrefetch() {
+        emHoverRef.current = false;
+        // Desmonta o <video> ao sair, para liberar decodificador e memória
+        setPreviewSrc(null);
+        setPreviewTocando(false);
+
         if (prefetchRef.current !== null) {
             window.clearTimeout(prefetchRef.current);
             prefetchRef.current = null;
@@ -93,14 +140,14 @@ function MediaCard({
 
     return (
         <div
-            ref={cardRef}
-            className={`relative cursor-pointer overflow-hidden rounded-lg bg-card transition duration-150 ${
+            className={`absolute cursor-pointer overflow-hidden rounded-lg bg-card transition duration-150 ${
                 selected
                     ? "outline outline-4 outline-offset-2 outline-botao-claro"
                     : "hover:brightness-110"
             }`}
-            style={proporcao ? { aspectRatio: proporcao } : undefined}
-            onClick={(e) => onSelectMedia(media, e)} onDoubleClick={() => onOpen(media)}
+            style={{ left, top, width, height }}
+            onClick={(e) => onSelectMedia(media, e)}
+            onDoubleClick={() => onOpen(media)}
             onMouseEnter={iniciarPrefetch}
             onMouseLeave={cancelarPrefetch}
             data-media-card
@@ -110,22 +157,30 @@ function MediaCard({
                 onContextMenu(media, e.clientX, e.clientY);
             }}
         >
-            {imagem ? (
+            {imagem && (
                 <img
                     src={imagem}
                     alt={media.name}
                     decoding="async"
                     onLoad={() => setPronta(true)}
-                    className={`${
-                        proporcao
-                            ? "h-full w-full object-cover"
-                            : "w-full object-cover"
-                    } transition-opacity duration-300 ${
+                    className={`h-full w-full object-cover transition-opacity duration-300 ${
                         pronta ? "opacity-100" : "opacity-0"
                     }`}
                 />
-            ) : proporcao ? null : (
-                <div className="w-full aspect-square" />
+            )}
+
+            {previewSrc && (
+                <video
+                    src={previewSrc}
+                    muted
+                    loop
+                    autoPlay
+                    playsInline
+                    onPlaying={() => setPreviewTocando(true)}
+                    className={`pointer-events-none absolute inset-0 h-full w-full object-cover transition-opacity duration-200 ${
+                        previewTocando ? "opacity-100" : "opacity-0"
+                    }`}
+                />
             )}
 
             {!pronta && (
@@ -145,9 +200,9 @@ function MediaCard({
                     <FaPlay className="h-2.5 w-2.5" />
                     {media.durationSeconds != null && formatarDuracao(media.durationSeconds)}
                 </span>
-                )}
+            )}
         </div>
     );
 }
 
-export default MediaCard;
+export default memo(MediaCard);

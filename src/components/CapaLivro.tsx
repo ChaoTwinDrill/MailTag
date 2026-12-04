@@ -36,6 +36,8 @@ export default function CapaLivro({
     if (!chave) return;
 
     let cancelado = false;
+    // Se a capa sair da tela antes do download começar, ele sai da fila
+    const controle = new AbortController();
 
     const observer = new IntersectionObserver(
       (entradas) => {
@@ -43,7 +45,7 @@ export default function CapaLivro({
 
         observer.disconnect();
 
-        obterArquivoCacheado(chave)
+        obterArquivoCacheado(chave, { sinal: controle.signal })
           .then((s) => {
             if (!cancelado) setBaixada(s);
           })
@@ -58,6 +60,7 @@ export default function CapaLivro({
 
     return () => {
       cancelado = true;
+      controle.abort();
       observer.disconnect();
     };
   }, [chave]);
@@ -117,4 +120,4 @@ export default function CapaLivro({
       {children}
     </div>
   );
-}
+}

@@ -9,13 +9,17 @@ export type Ordenacao =
   | "nome"
   | "tamanho"
   | "criacao"
-  | "modificacao";
+  | "modificacao"
+  | "aleatoria";
 
 export interface Filtros {
   tipo: TipoMidia;
   extensoes: string[];
   orientacao: Orientacao;
   semTags: boolean;
+  // Quantidade de tags por mídia (null = sem limite)
+  tagsMin: number | null;
+  tagsMax: number | null;
   modoTags: ModoTags;
   tamanhoMinMB: number | null;
   tamanhoMaxMB: number | null;
@@ -24,6 +28,8 @@ export interface Filtros {
   dataAte: string | null; // AAAA-MM-DD
   ordenarPor: Ordenacao;
   ordem: "asc" | "desc";
+  // Muda a cada "Embaralhar de novo" na ordenação aleatória
+  semente: number;
   tagsExcluidas: string[];
 }
 
@@ -32,6 +38,8 @@ export const FILTROS_PADRAO: Filtros = {
   extensoes: [],
   orientacao: "todas",
   semTags: false,
+  tagsMin: null,
+  tagsMax: null,
   modoTags: "todas",
   tamanhoMinMB: null,
   tamanhoMaxMB: null,
@@ -40,8 +48,13 @@ export const FILTROS_PADRAO: Filtros = {
   dataAte: null,
   ordenarPor: "padrao",
   ordem: "asc",
+  semente: 1,
   tagsExcluidas: [],
 };
+
+export function novaSemente(): number {
+  return Math.floor(Math.random() * 1_000_000_000);
+}
 
 const MB = 1024 * 1024;
 
@@ -54,6 +67,8 @@ export function contarFiltrosAtivos(f: Filtros): number {
   if (f.extensoes.length > 0) total++;
   if (f.orientacao !== "todas") total++;
   if (f.semTags) total++;
+  // != null (e não !== null): coleções salvas antes deste campo vêm sem ele
+  if (f.tagsMin != null || f.tagsMax != null) total++;
   if (f.tamanhoMinMB !== null || f.tamanhoMaxMB !== null) total++;
   if (f.dataDe || f.dataAte) total++;
   if (f.tagsExcluidas.length > 0) total++;
@@ -61,8 +76,32 @@ export function contarFiltrosAtivos(f: Filtros): number {
   return total;
 }
 
+// Embaralha de forma estável: a posição de cada mídia depende só do id e da
+// semente. Assim a ordem não muda a cada render, e adicionar ou remover uma
+// mídia não reembaralha as outras.
+function embaralhar(medias: Media[], semente: number): Media[] {
+  function chave(id: string) {
+    let h = (2166136261 ^ semente) >>> 0;
+
+    for (let i = 0; i < id.length; i++) {
+      h ^= id.charCodeAt(i);
+      h = Math.imul(h, 16777619);
+    }
+
+    h ^= h >>> 13;
+    h = Math.imul(h, 0x85ebca6b);
+    h ^= h >>> 16;
+
+    return h >>> 0;
+  }
+
+  const chaves = new Map(medias.map((m) => [m.id, chave(m.id)]));
+
+  return [...medias].sort((a, b) => chaves.get(a.id)! - chaves.get(b.id)!);
+}
+
 const comparadores: Record<
-  Exclude<Ordenacao, "padrao">,
+  Exclude<Ordenacao, "padrao" | "aleatoria">,
   (a: Media, b: Media) => number
 > = {
   nome: (a, b) =>
@@ -102,6 +141,9 @@ export function filtrarMedias(medias: Media[], f: Filtros): Media[] {
 
     if (f.semTags && media.tags.length > 0) return false;
 
+    if (f.tagsMin != null && media.tags.length < f.tagsMin) return false;
+    if (f.tagsMax != null && media.tags.length > f.tagsMax) return false;
+
     if (minBytes !== null && media.size < minBytes) return false;
     if (maxBytes !== null && media.size > maxBytes) return false;
 
@@ -134,6 +176,8 @@ export function filtrarMedias(medias: Media[], f: Filtros): Media[] {
   });
 
   if (f.ordenarPor === "padrao") return resultado;
+
+  if (f.ordenarPor === "aleatoria") return embaralhar(resultado, f.semente ?? 1);
 
   const comparar = comparadores[f.ordenarPor];
   const sinal = f.ordem === "asc" ? 1 : -1;

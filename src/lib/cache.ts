@@ -13,9 +13,16 @@ import { LIBRARY_ID } from "./library";
 
 const WORKER_URL = "https://mailtag-api.oririkkj.workers.dev/";
 
-// Downloads em andamento, para não baixar o mesmo arquivo duas vezes
-// e evitar que alguém leia um arquivo ainda sendo gravado.
-const downloadsEmAndamento = new Map<string, Promise<string>>();
+// Arquivos que já sabemos estar no disco nesta sessão (chave -> URL local).
+// Evita ir ao disco (exists) toda vez que um card volta para a tela.
+const jaNoCache = new Map<string, string>();
+
+// Resposta imediata, sem promessa: undefined se ainda não foi resolvido.
+export function obterCacheSincrono(
+  chave: string | null | undefined
+): string | undefined {
+  return chave ? jaNoCache.get(chave) : undefined;
+}
 
 async function resolverCaminho(chave: string) {
   // Impede caminhos fora da pasta da galeria
@@ -48,7 +55,10 @@ export async function salvarArquivoNoCache(
   await mkdir(pastaArquivo, { recursive: true });
   await writeFile(caminho, conteudo);
 
-  return convertFileSrc(caminho);
+  const src = convertFileSrc(caminho);
+  jaNoCache.set(chave, src);
+
+  return src;
 }
 
 // Copia um arquivo do disco para o cache sem carregá-lo na memória
@@ -62,7 +72,10 @@ export async function copiarArquivoParaCache(
   await mkdir(pastaArquivo, { recursive: true });
   await copyFile(origem, caminho);
 
-  return convertFileSrc(caminho);
+  const src = convertFileSrc(caminho);
+  jaNoCache.set(chave, src);
+
+  return src;
 }
 
 async function baixarParaCache(chave: string): Promise<string> {
@@ -70,7 +83,9 @@ async function baixarParaCache(chave: string): Promise<string> {
 
   // Se já existe, reutiliza sem baixar novamente
   if (await exists(caminho)) {
-    return convertFileSrc(caminho);
+    const src = convertFileSrc(caminho);
+    jaNoCache.set(chave, src);
+    return src;
   }
 
   // Obter sessão do usuário
@@ -112,21 +127,178 @@ async function baixarParaCache(chave: string): Promise<string> {
     throw erro;
   }
 
-  return convertFileSrc(caminho);
+  const src = convertFileSrc(caminho);
+  jaNoCache.set(chave, src);
+
+  return src;
 }
 
-export function obterArquivoCacheado(chave: string): Promise<string> {
-  const emAndamento = downloadsEmAndamento.get(chave);
+// ---------------------------------------------------------------------------
+// Fila de downloads
+//
+// Sem limite, rolar rápido pelo grid dispara dezenas de downloads ao mesmo
+// tempo. Aqui há duas filas: a de primeiro plano (miniaturas, o que o usuário
+// está vendo) e a de segundo plano (prefetch de originais), cada uma com seu
+// limite de concorrência. A fila é LIFO: o pedido mais recente é o que está
+// na tela agora, então ele vai primeiro.
+// ---------------------------------------------------------------------------
+const MAX_PRIMEIRO_PLANO = 6;
+const MAX_SEGUNDO_PLANO = 2;
 
-  if (emAndamento) return emAndamento;
+type Item = { fila: Fila; executar: () => void };
 
-  const promessa = baixarParaCache(chave).finally(() => {
-    downloadsEmAndamento.delete(chave);
+class Fila {
+  private ativos = 0;
+  private itens: Item[] = [];
+
+  constructor(private readonly max: number) {}
+
+  empurrar(item: Item) {
+    this.itens.push(item);
+    this.andar();
+  }
+
+  remover(item: Item): boolean {
+    const i = this.itens.indexOf(item);
+
+    if (i < 0) return false;
+
+    this.itens.splice(i, 1);
+    return true;
+  }
+
+  terminou() {
+    this.ativos--;
+    this.andar();
+  }
+
+  private andar() {
+    while (this.ativos < this.max && this.itens.length > 0) {
+      const item = this.itens.pop()!;
+
+      this.ativos++;
+      item.executar();
+    }
+  }
+}
+
+const filaPrimeiroPlano = new Fila(MAX_PRIMEIRO_PLANO);
+const filaSegundoPlano = new Fila(MAX_SEGUNDO_PLANO);
+
+type Pedido = {
+  promessa: Promise<string>;
+  item: Item;
+  // Quantos componentes ainda querem este arquivo
+  interessados: number;
+  iniciado: boolean;
+  rejeitar: (erro: unknown) => void;
+};
+
+// Pedidos em andamento ou na fila, para não baixar o mesmo arquivo duas vezes
+// e evitar que alguém leia um arquivo ainda sendo gravado.
+const pedidos = new Map<string, Pedido>();
+
+function criarPedido(chave: string, segundoPlano: boolean): Pedido {
+  let resolver!: (src: string) => void;
+  let rejeitar!: (erro: unknown) => void;
+
+  const promessa = new Promise<string>((res, rej) => {
+    resolver = res;
+    rejeitar = rej;
   });
 
-  downloadsEmAndamento.set(chave, promessa);
+  // Quem cancela já ignora o erro; isto evita aviso de rejeição não tratada
+  promessa.catch(() => {});
 
-  return promessa;
+  const item: Item = {
+    fila: segundoPlano ? filaSegundoPlano : filaPrimeiroPlano,
+    executar: () => {
+      const fila = item.fila;
+
+      pedido.iniciado = true;
+
+      baixarParaCache(chave)
+        .then(resolver, rejeitar)
+        .finally(() => {
+          if (pedidos.get(chave) === pedido) pedidos.delete(chave);
+          fila.terminou();
+        });
+    },
+  };
+
+  const pedido: Pedido = {
+    promessa,
+    item,
+    interessados: 0,
+    iniciado: false,
+    rejeitar,
+  };
+
+  pedidos.set(chave, pedido);
+  item.fila.empurrar(item);
+
+  return pedido;
+}
+
+function cancelarPedido(chave: string, pedido: Pedido) {
+  pedido.item.fila.remover(pedido.item);
+
+  if (pedidos.get(chave) === pedido) pedidos.delete(chave);
+
+  pedido.rejeitar(new Error("Download cancelado."));
+}
+
+type OpcoesCache = {
+  // Se for abortado antes do download começar e ninguém mais precisar do
+  // arquivo, o download sai da fila (ex.: o card saiu da tela).
+  sinal?: AbortSignal;
+  // Para prefetch: usa a fila de segundo plano, que não atrapalha miniaturas.
+  segundoPlano?: boolean;
+};
+
+export function obterArquivoCacheado(
+  chave: string,
+  opcoes: OpcoesCache = {}
+): Promise<string> {
+  const conhecido = jaNoCache.get(chave);
+
+  if (conhecido) return Promise.resolve(conhecido);
+
+  let pedido = pedidos.get(chave);
+
+  if (!pedido) {
+    pedido = criarPedido(chave, Boolean(opcoes.segundoPlano));
+  } else if (
+    !opcoes.segundoPlano &&
+    !pedido.iniciado &&
+    pedido.item.fila === filaSegundoPlano &&
+    filaSegundoPlano.remover(pedido.item)
+  ) {
+    // Alguém precisa agora do que estava só em prefetch: promove
+    pedido.item.fila = filaPrimeiroPlano;
+    filaPrimeiroPlano.empurrar(pedido.item);
+  }
+
+  const atual = pedido;
+
+  atual.interessados++;
+
+  const sinal = opcoes.sinal;
+
+  if (sinal) {
+    const soltar = () => {
+      atual.interessados--;
+
+      if (atual.interessados <= 0 && !atual.iniciado) {
+        cancelarPedido(chave, atual);
+      }
+    };
+
+    if (sinal.aborted) soltar();
+    else sinal.addEventListener("abort", soltar, { once: true });
+  }
+
+  return atual.promessa;
 }
 
 // Remove arquivos do cache local (ex.: quando uma mídia é excluída).
@@ -138,6 +310,8 @@ export async function removerDoCache(
 
     try {
       const { caminho } = await resolverCaminho(chave);
+
+      jaNoCache.delete(chave);
 
       if (await exists(caminho)) {
         await remove(caminho);

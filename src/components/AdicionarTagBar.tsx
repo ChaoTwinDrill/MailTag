@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { tags } from "./types/tag";
 import TagChip from "./TagChip";
 import TagAtalhos from "./TagAtalhos";
@@ -6,9 +6,7 @@ import { acharTagPorNome, sugerirTags } from "../lib/tags";
 import { registrarUsoDeTag } from "../lib/tagPrefs";
 
 type AdicionarTagBarProps = {
-  // Muda quando o item selecionado muda (fecha o campo e limpa o texto)
   resetKey: string;
-  // Tags que o item já tem (não aparecem nas sugestões)
   tagIdsAtuais: string[];
   allTags: tags[];
   onAddTag: (nomeTag: string) => void;
@@ -22,6 +20,7 @@ export default function AdicionarTagBar({
 }: AdicionarTagBarProps) {
   const [aberto, setAberto] = useState(false);
   const [texto, setTexto] = useState("");
+  const entradaRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     setAberto(false);
@@ -82,6 +81,41 @@ export default function AdicionarTagBar({
     return () => window.removeEventListener("keydown", aoTeclar);
   }, [aberto]);
 
+  // Com a barra aberta, Tab e Shift+Tab só andam entre o campo e as tags
+  // (favoritas, recentes ou sugestões), sem sair para o resto da tela.
+  useEffect(() => {
+    if (!aberto) return;
+
+    function aoTeclarAberta(e: KeyboardEvent) {
+      const entrada = entradaRef.current;
+
+      if (e.key === "Escape" && e.target !== entrada) {
+        fechar();
+        return;
+      }
+
+      // defaultPrevented: o campo já completou a primeira sugestão com Tab
+      if (e.key !== "Tab" || e.defaultPrevented || !entrada) return;
+
+      e.preventDefault();
+
+      const chips = Array.from(
+        document.querySelectorAll<HTMLElement>("[data-adicionar-tag] button")
+      );
+      const ordem = [entrada, ...chips];
+      const atual = ordem.indexOf(document.activeElement as HTMLElement);
+      const passo = e.shiftKey ? -1 : 1;
+      const proximo =
+        atual === -1 ? 0 : (atual + passo + ordem.length) % ordem.length;
+
+      ordem[proximo].focus();
+    }
+
+    window.addEventListener("keydown", aoTeclarAberta);
+
+    return () => window.removeEventListener("keydown", aoTeclarAberta);
+  }, [aberto]);
+
   if (!aberto) {
     return (
       <button
@@ -132,13 +166,16 @@ export default function AdicionarTagBar({
 
       <div data-adicionar-tag className="fixed bottom-0 left-3/4 z-50 w-1/4">
         <input
+          ref={entradaRef}
           autoFocus
           autoComplete="off"
           placeholder="Digite uma tag..."
           value={texto}
           onChange={(e) => setTexto(e.target.value)}
          onKeyDown={(e) => {
-            if (e.key === "Tab" && sugestoes.length > 0) {
+            // Com texto digitado, Tab completa com a primeira sugestão.
+            // Sem texto, Tab anda pelas tags (tratado na janela).
+            if (e.key === "Tab" && texto.trim() !== "" && sugestoes.length > 0) {
               e.preventDefault();
               adicionar(sugestoes[0].name);
               return;

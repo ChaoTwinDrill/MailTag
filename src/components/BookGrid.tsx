@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import type { Book } from "./types/book";
 import type { tags } from "./types/tag";
 import type { filaLivros } from "../lib/fIlaLivros";
@@ -9,6 +9,7 @@ import TagSearch from "./TagSearch";
 import CapaLivro from "./CapaLivro";
 import { FaBook, FaCheck, FaTimes } from "react-icons/fa";
 import type { PedidoAleatorio } from "../lib/aleatorio";
+import { useEstavel } from "../lib/useEstavel";
 type BookGridProps = {
   livros: Book[];
   todosLivros: Book[];
@@ -38,7 +39,7 @@ type BookGridProps = {
   copiedTagCount: number;
 };
 
-function BookCard({
+const BookCard = memo(function BookCard({
   livro,
   selecionado,
   onSelect,
@@ -90,7 +91,7 @@ function BookCard({
       </p>
     </div>
   );
-}
+});
 
 function BookGrid({
   livros,
@@ -406,6 +407,11 @@ useEffect(() => {
     };
   }, [modal, menu, leitorId, filaAberta, livros, selecionadas, onDeleteBooks]);
 
+  // Identidade fixa, para o React.memo do BookCard funcionar
+  const clicarLivroEstavel = useEstavel(clicarLivro);
+  const abrirEstavel = useEstavel(abrir);
+  const abrirMenuEstavel = useEstavel(abrirMenu);
+
   const quantidade = selecionadas.size;
   const sufixo = quantidade > 1 ? ` (${quantidade})` : "";
 
@@ -434,9 +440,9 @@ useEffect(() => {
                 key={livro.id}
                 livro={livro}
                 selecionado={selecionadas.has(livro.id)}
-                onSelect={clicarLivro}
-                onOpen={abrir}
-                onContextMenu={abrirMenu}
+                onSelect={clicarLivroEstavel}
+                onOpen={abrirEstavel}
+                onContextMenu={abrirMenuEstavel}
               />
             ))}
           </div>
@@ -617,4 +623,4 @@ useEffect(() => {
   );
 }
 
-export default BookGrid;
+export default BookGrid;

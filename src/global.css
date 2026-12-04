@@ -3,6 +3,11 @@
 @import "@radix-ui/colors/violet.css";
 @import "tailwindcss";
 
+html, body, #root {
+	/* Mesmo tom de --color-fundo: evita o clarão branco antes do app montar */
+	background-color: #232227;
+}
+
 html, body {
 	user-select: none;
 	-webkit-user-select: none;
@@ -65,4 +70,4 @@ input, textarea, [contenteditable="true"] {
 
 body:has([data-painel-filtros]) [data-adicionar-tag] {
     display: none;
-}
+}

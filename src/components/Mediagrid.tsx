@@ -1,4 +1,4 @@
-import { useEffect, useState, useMemo, useRef } from "react";
+import { useEffect, useLayoutEffect, useState, useMemo, useRef } from "react";
 import type { Media } from "./types/media";
 import MediaCard from "./Mediacard";
 import MediaInfo from "./MediaInfo";
@@ -6,12 +6,26 @@ import type { tags } from "./types/tag";
 import MediaViewer from "./MediaViewer";
 import BatchTagModal from "./BatchTagModal";
 import type { PedidoAleatorio } from "../lib/aleatorio";
+import { useEstavel } from "../lib/useEstavel";
 
 // Largura mínima de cada coluna; o número de colunas acompanha a janela
 const LARGURA_MIN_COLUNA = 200;
 const ESPACO_ENTRE_COLUNAS = 16;
 const MIN_COLUNAS = 4;
 const MAX_COLUNAS = 4;
+
+// Virtualização: só os cards perto da área visível ficam montados.
+// A rolagem é "arredondada" em passos para não re-renderizar a cada pixel.
+const PASSO_ROLAGEM = 300;
+const MARGEM_RENDER = 1000;
+
+type ItemLayout = {
+    media: Media;
+    left: number;
+    top: number;
+    width: number;
+    height: number;
+};
 
 type MediagridProps = {
     medias: Media[];
@@ -76,8 +90,11 @@ function Mediagrid({
     const ancoraRef = useRef<string | null>(null);
     const rolagemRef = useRef<HTMLDivElement>(null);
     const [numColunas, setNumColunas] = useState(4);
+    const [area, setArea] = useState({ largura: 0, altura: 0 });
+    const [rolagem, setRolagem] = useState(0);
+    const paddingTopoRef = useRef(0);
 
-    useEffect(() => {
+    useLayoutEffect(() => {
         const el = rolagemRef.current;
 
         if (!el) return;
@@ -97,6 +114,15 @@ function Mediagrid({
             );
 
             setNumColunas(Math.min(MAX_COLUNAS, Math.max(MIN_COLUNAS, n)));
+            paddingTopoRef.current = parseFloat(estilo.paddingTop);
+
+            const altura = el.clientHeight;
+
+            setArea((a) =>
+                a.largura === largura && a.altura === altura
+                    ? a
+                    : { largura, altura }
+            );
         }
 
         calcular();
@@ -109,7 +135,10 @@ function Mediagrid({
 
     const multiplas = selecionadas.size > 1;
 
-    const alvos = medias.filter((m) => selecionadas.has(m.id));
+    const alvos = useMemo(
+        () => medias.filter((m) => selecionadas.has(m.id)),
+        [medias, selecionadas]
+    );
     const quantidade = alvos.length;
 
     useEffect(() => {
@@ -154,23 +183,102 @@ function Mediagrid({
 
         if (pedidoAleatorio.abrir) setVisualizando(true);
 
-        document
-            .querySelector(`[data-media-id="${alvo.id}"]`)
-            ?.scrollIntoView({ block: "center", behavior: "smooth" });
+        // O card pode nem estar montado (virtualização): rola pela posição
+        const item = layout.porId.get(alvo.id);
+        const el = rolagemRef.current;
+
+        if (item && el) {
+            el.scrollTo({
+                top: Math.max(
+                    0,
+                    paddingTopoRef.current +
+                        item.top +
+                        item.height / 2 -
+                        el.clientHeight / 2
+                ),
+                behavior: "smooth",
+            });
+        }
         }, [pedidoAleatorio]);
 
-    const colunas = useMemo(() => {
-        const resultado: Media[][] = Array.from(
-            { length: numColunas },
-            () => []
+    // Posição de todas as mídias, calculada só com width/height (sem DOM).
+    // Mantém a distribuição em colunas de antes: índice % numColunas.
+    const layout = useMemo(() => {
+        const n = numColunas;
+        const larguraColuna = Math.max(
+            0,
+            (area.largura - ESPACO_ENTRE_COLUNAS * (n - 1)) / n
         );
+        const colunas: ItemLayout[][] = Array.from({ length: n }, () => []);
+        const alturas: number[] = new Array(n).fill(0);
+        const porId = new Map<string, ItemLayout>();
 
         medias.forEach((media, indice) => {
-            resultado[indice % numColunas].push(media);
+            const c = indice % n;
+            const altura =
+                media.width && media.height
+                    ? (larguraColuna * media.height) / media.width
+                    : larguraColuna;
+
+            const item: ItemLayout = {
+                media,
+                left: c * (larguraColuna + ESPACO_ENTRE_COLUNAS),
+                top: alturas[c],
+                width: larguraColuna,
+                height: altura,
+            };
+
+            colunas[c].push(item);
+            porId.set(media.id, item);
+            alturas[c] += altura + ESPACO_ENTRE_COLUNAS;
         });
 
-        return resultado;
-    }, [medias, numColunas]);
+        const total = Math.max(0, ...alturas.map((a) => a - ESPACO_ENTRE_COLUNAS));
+
+        return { colunas, porId, total };
+    }, [medias, numColunas, area.largura]);
+
+    const visiveis = useMemo(() => {
+        if (area.largura <= 0) return [];
+
+        const inicio = rolagem - MARGEM_RENDER;
+        const fim = rolagem + PASSO_ROLAGEM + area.altura + MARGEM_RENDER;
+        const lista: ItemLayout[] = [];
+
+        for (const coluna of layout.colunas) {
+            // Busca binária: primeiro item cujo fim está depois do início
+            let baixo = 0;
+            let alto = coluna.length;
+
+            while (baixo < alto) {
+                const meio = (baixo + alto) >> 1;
+
+                if (coluna[meio].top + coluna[meio].height < inicio) {
+                    baixo = meio + 1;
+                } else {
+                    alto = meio;
+                }
+            }
+
+            for (
+                let i = baixo;
+                i < coluna.length && coluna[i].top <= fim;
+                i++
+            ) {
+                lista.push(coluna[i]);
+            }
+        }
+
+        return lista;
+    }, [layout, rolagem, area.largura, area.altura]);
+
+    function aoRolar(e: React.UIEvent<HTMLDivElement>) {
+        const topo = e.currentTarget.scrollTop - paddingTopoRef.current;
+
+        setRolagem(
+            Math.max(0, Math.floor(topo / PASSO_ROLAGEM) * PASSO_ROLAGEM)
+        );
+    }
 
     function limparSelecao() {
         setSelecionadas(new Set());
@@ -319,10 +427,16 @@ function Mediagrid({
         }
     }
 
+    // Identidade fixa, para o React.memo do MediaCard funcionar
+    const clicarMediaEstavel = useEstavel(clicarMedia);
+    const abrirMenuEstavel = useEstavel(abrirMenu);
+    const abrirVisualizadorEstavel = useEstavel(abrirVisualizador);
+
     return (
         <div className="flex min-h-0 flex-1 overflow-hidden">
             <div
                 ref={rolagemRef}
+                onScroll={aoRolar}
                 className="min-h-0 min-w-0 flex-1 overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden p-5 bg-fundo"
                 onDoubleClick={(e) => {
                     const alvo = e.target as HTMLElement;
@@ -334,24 +448,24 @@ function Mediagrid({
                     limparSelecao();
                 }}
             >
-                <div className="flex items-start gap-4">
-                    {colunas.map((coluna, indice) => (
-                        <div key={indice} className="flex min-w-0 flex-1 flex-col gap-4">
-                            {coluna.map((media) => (
-                                <MediaCard
-                                    key={media.id}
-                                    media={media}
-                                    onOpen={abrirVisualizador}
-                                    onSelectMedia={clicarMedia}
-                                    onContextMenu={abrirMenu}
-                                    selected={
-                                        multiplas
-                                            ? selecionadas.has(media.id)
-                                            : selectedMedia?.id === media.id
-                                    }
-                                />
-                            ))}
-                        </div>
+                <div className="relative" style={{ height: layout.total }}>
+                    {visiveis.map((item) => (
+                        <MediaCard
+                            key={item.media.id}
+                            media={item.media}
+                            left={item.left}
+                            top={item.top}
+                            width={item.width}
+                            height={item.height}
+                            onOpen={abrirVisualizadorEstavel}
+                            onSelectMedia={clicarMediaEstavel}
+                            onContextMenu={abrirMenuEstavel}
+                            selected={
+                                multiplas
+                                    ? selecionadas.has(item.media.id)
+                                    : selectedMedia?.id === item.media.id
+                            }
+                        />
                     ))}
                 </div>
             </div>
@@ -451,4 +565,4 @@ function Mediagrid({
     );
 }
 
-export default Mediagrid;
+export default Mediagrid;

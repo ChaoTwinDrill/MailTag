@@ -41,3 +41,21 @@ export function assinarPreferenciaVolume(ouvinte: () => void) {
     ouvintes.delete(ouvinte);
   };
 }
+
+const CHAVE_REPETIR = "videoRepetir";
+
+// Recomeçar o vídeo sozinho ao terminar (ligado por padrão)
+export function lerRepetir(): boolean {
+  try {
+    return localStorage.getItem(CHAVE_REPETIR) !== "0";
+  } catch {
+    return true;
+  }
+}
+
+export function salvarRepetir(valor: boolean) {
+  try {
+    localStorage.setItem(CHAVE_REPETIR, valor ? "1" : "0");
+  } catch {
+  }
+}

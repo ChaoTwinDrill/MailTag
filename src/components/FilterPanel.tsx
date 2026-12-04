@@ -6,6 +6,7 @@ import { Secao, Segmentado, classeCampo } from "./FiltroUI";
 
 import {
   FILTROS_PADRAO,
+  novaSemente,
   type CampoData,
   type Filtros,
   type Ordenacao,
@@ -146,6 +147,38 @@ function FilterPanel({
             Somente mídias sem tags
           </label>
 
+          <p className="mb-1 text-xs text-gray-300">Quantidade de tags</p>
+
+          <div className="mb-3 flex gap-2">
+            <input
+              type="number"
+              min={0}
+              step={1}
+              placeholder="Mín."
+              autoComplete="off"
+              value={filtros.tagsMin ?? ""}
+              onChange={(e) => {
+                const n = numeroOuNulo(e.target.value);
+                atualizar({ tagsMin: n === null ? null : Math.floor(n) });
+              }}
+              className={classeCampo}
+            />
+
+            <input
+              type="number"
+              min={0}
+              step={1}
+              placeholder="Máx."
+              autoComplete="off"
+              value={filtros.tagsMax ?? ""}
+              onChange={(e) => {
+                const n = numeroOuNulo(e.target.value);
+                atualizar({ tagsMax: n === null ? null : Math.floor(n) });
+              }}
+              className={classeCampo}
+            />
+          </div>
+
           <p className="mb-1 text-xs text-gray-300">
             Com várias tags na busca, mostrar mídias que tenham:
           </p>
@@ -242,9 +275,16 @@ function FilterPanel({
         <Secao titulo="Ordenar por">
           <select
             value={filtros.ordenarPor}
-            onChange={(e) =>
-              atualizar({ ordenarPor: e.target.value as Ordenacao })
-            }
+            onChange={(e) => {
+              const ordenarPor = e.target.value as Ordenacao;
+
+              // Cada vez que escolhe "Aleatória", sai uma ordem nova
+              atualizar(
+                ordenarPor === "aleatoria"
+                  ? { ordenarPor, semente: novaSemente() }
+                  : { ordenarPor }
+              );
+            }}
             className={`${classeCampo} mb-2`}
           >
             <option value="padrao">Padrão</option>
@@ -252,16 +292,27 @@ function FilterPanel({
             <option value="tamanho">Tamanho</option>
             <option value="criacao">Data de criação</option>
             <option value="modificacao">Data de modificação</option>
+            <option value="aleatoria">Aleatória</option>
           </select>
 
-          <Segmentado
-            valor={filtros.ordem}
-            opcoes={[
-              { valor: "asc", rotulo: "Crescente" },
-              { valor: "desc", rotulo: "Decrescente" },
-            ]}
-            onChange={(ordem) => atualizar({ ordem })}
-          />
+          {filtros.ordenarPor === "aleatoria" ? (
+            <button
+              type="button"
+              onClick={() => atualizar({ semente: novaSemente() })}
+              className="w-full rounded-md bg-botao px-3 py-1.5 text-sm hover:brightness-110"
+            >
+              Embaralhar de novo
+            </button>
+          ) : (
+            <Segmentado
+              valor={filtros.ordem}
+              opcoes={[
+                { valor: "asc", rotulo: "Crescente" },
+                { valor: "desc", rotulo: "Decrescente" },
+              ]}
+              onChange={(ordem) => atualizar({ ordem })}
+            />
+          )}
         </Secao>
       </div>
 
@@ -283,4 +334,4 @@ function FilterPanel({
   );
 }
 
-export default FilterPanel;
+export default FilterPanel;
