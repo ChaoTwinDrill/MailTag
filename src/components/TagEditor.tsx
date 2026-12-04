@@ -7,7 +7,7 @@ import { tagQueUsaNome } from "../lib/tags";
 type TagEditorProps = {
   tag: tags;
   allTags: tags[];
- onSave: (
+  onSave: (
   tagId: string,
   nome: string,
   cor: string | null,
@@ -20,11 +20,8 @@ type TagEditorProps = {
 ) => void | Promise<void>;
   onChangeAutoTags: (tagId: string, ids: string[]) => void | Promise<void>;
   onCreateCategory: (nome: string) => Promise<tags | null>;
-  // Excluir a tag (quem chama confirma e fecha)
   onDelete?: () => void;
-  // Avisa se há alterações ainda não salvas
   onDirtyChange?: (suja: boolean) => void;
-  // Foca e seleciona o nome ao abrir (tag recém-criada)
   focarNome?: boolean;
 };
 
@@ -383,6 +380,7 @@ export default function TagEditor({
       </div>
 
       <div className="flex items-center justify-between gap-2 border-t border-border px-6 py-3">
+        
         {onDelete ? (
           <button
             type="button"

@@ -377,11 +377,9 @@ function MediaInfo({
               key={tagPersonalizando.id}
               tag={tagPersonalizando}
               allTags={allTags}
-              
               onSave={onCustomizeTag}
               onChangeAutoTags={onChangeAutoTags}
               onCreateCategory={onCreateCategory}
-              onBack={() => setTagPersonalizando(null)}
             />
           </div>
         </div>
