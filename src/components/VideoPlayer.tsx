@@ -1,10 +1,15 @@
 import {useEffect,  useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent,} from "react";
 import {FaExpand, FaPause, FaPlay, FaRedo, FaVolumeDown, FaVolumeMute, FaVolumeUp,} from "react-icons/fa";
 import { formatarDuracao } from "../lib/duracao";
+import { useVideoComFallback } from "../lib/useVideoComFallback";
 import {assinarPreferenciaVolume, lerPreferenciaVolume, lerRepetir, salvarPreferenciaVolume, salvarRepetir,} from "../lib/videPrefs";
 
 type VideoPlayerProps = {
   src?: string;
+  // Com estes três, o player tem plano B se o sistema recusar a URL do arquivo
+  chave?: string;
+  mimeType?: string | null;
+  tamanho?: number;
   poster?: string;
   arredondado?: boolean;
   autoPlay?: boolean;
@@ -70,6 +75,9 @@ function Barra({
 
 export default function VideoPlayer({
   src,
+  chave,
+  mimeType,
+  tamanho,
   poster,
   style,
   autoPlay,
@@ -80,6 +88,12 @@ export default function VideoPlayer({
   onExpandir,
   onMetadata,
 }: VideoPlayerProps) {
+  const { fonte, aoErro, preparando, falha } = useVideoComFallback({
+    chave,
+    src,
+    mimeType,
+    tamanho,
+  });
   const videoRef = useRef<HTMLVideoElement>(null);
   const timerRef = useRef<number | null>(null);
   const sobreControles = useRef(false);
@@ -297,7 +311,8 @@ export default function VideoPlayer({
     >
       <video
         ref={videoRef}
-        src={src}
+        src={fonte}
+        onError={aoErro}
         poster={poster}
         autoPlay={autoPlay}
         preload="metadata"
@@ -313,6 +328,16 @@ export default function VideoPlayer({
         onVolumeChange={aoMudarVolume}
         className={`block ${videoClassName}`}
       />
+
+      {(preparando || falha) && (
+        <div className="pointer-events-none absolute inset-x-0 top-2 flex justify-center px-2">
+          <span className="rounded bg-black/70 px-2 py-1 text-center text-xs text-white">
+            {preparando
+              ? "Preparando o vídeo..."
+              : `Não foi possível reproduzir (${falha})`}
+          </span>
+        </div>
+      )}
 
       {!tocando && (
         <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
@@ -412,4 +437,4 @@ export default function VideoPlayer({
       </div>
     </div>
   );
-}
+}

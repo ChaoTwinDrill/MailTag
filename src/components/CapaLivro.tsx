@@ -27,11 +27,15 @@ export default function CapaLivro({
   const [baixada, setBaixada] = useState("");
   const [falhou, setFalhou] = useState(false);
   const [pronta, setPronta] = useState(false);
+  // Só anima o brilho de quem está perto da tela: centenas de gradientes
+  // animados fora dela deixam a rolagem pesada
+  const [perto, setPerto] = useState(false);
 
   useEffect(() => {
     setBaixada("");
     setFalhou(false);
     setPronta(false);
+    setPerto(false);
 
     if (!chave) return;
 
@@ -43,6 +47,7 @@ export default function CapaLivro({
       (entradas) => {
         if (!entradas.some((e) => e.isIntersecting)) return;
 
+        setPerto(true);
         observer.disconnect();
 
         obterArquivoCacheado(chave, { sinal: controle.signal })
@@ -94,7 +99,7 @@ export default function CapaLivro({
         </div>
       )}
 
-      {!semCapa && !pronta && (
+      {!semCapa && !pronta && (perto || Boolean(src)) && (
         <div
           aria-hidden
           className="pointer-events-none absolute inset-0 animate-shimmer bg-gradient-to-r from-transparent via-white/15 to-transparent bg-[length:200%_100%]"
@@ -120,4 +125,4 @@ export default function CapaLivro({
       {children}
     </div>
   );
-}
+}

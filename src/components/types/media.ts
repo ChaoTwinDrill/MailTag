@@ -5,6 +5,8 @@ export interface Media {
     libraryId: string;
     name: string;
     src: string;
+    // Preenchido se o download do original falhar (mostrado no visualizador)
+    erroOriginal?: string;
     r2Key: string;
     mimeType: string | null;
     size: number;

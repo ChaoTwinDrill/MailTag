@@ -3,6 +3,7 @@ import type { Media } from "./types/media";
 import { obterArquivoCacheado, obterCacheSincrono } from "../lib/cache";
 import { FaCheck, FaPlay } from "react-icons/fa";
 import { formatarDuracao } from "../lib/duracao";
+import { useVideoComFallback } from "../lib/useVideoComFallback";
 // Originais de até este tamanho são baixados em segundo plano
 // quando o mouse fica sobre o card, para abrirem rápido ao clicar.
 const LIMITE_PREFETCH_BYTES = 10 * 1024 * 1024;
@@ -42,6 +43,14 @@ function MediaCard({
     const emHoverRef = useRef(false);
     const [previewSrc, setPreviewSrc] = useState<string | null>(null);
     const [previewTocando, setPreviewTocando] = useState(false);
+    // Se o sistema recusar a URL do arquivo, o preview toca por um blob
+    const { fonte: fontePreview, aoErro: aoErroPreview } = useVideoComFallback({
+        chave: previewSrc ? media.r2Key : undefined,
+        src: previewSrc ?? undefined,
+        mimeType: media.mimeType,
+        tamanho: media.size,
+        limite: LIMITE_PREVIEW_BYTES,
+    });
     const chave = media.thumbnailR2Key;
     const eVideo = media.mimeType?.startsWith("video/");
 
@@ -171,7 +180,8 @@ function MediaCard({
 
             {previewSrc && (
                 <video
-                    src={previewSrc}
+                    src={fontePreview}
+                    onError={aoErroPreview}
                     muted
                     loop
                     autoPlay

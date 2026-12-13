@@ -12,6 +12,7 @@ import {
 } from "react-icons/fa";
 import type { Media } from "./types/media";
 import { obterArquivoCacheado } from "../lib/cache";
+import { useVideoComFallback } from "../lib/useVideoComFallback";
 
 export type VizinhoSequencia = { id: string; nome: string };
 
@@ -71,6 +72,14 @@ function MediaViewer({
 }: MediaViewerProps) {
   // Miniatura mostrada enquanto o original ainda carrega
   const [previa, setPrevia] = useState("");
+  // Plano B: se o sistema recusar a URL do arquivo (código 4, comum no Linux),
+  // o vídeo toca por um blob lido do cache, compartilhado com o resto do app
+  const { fonte, aoErro, preparando, falha } = useVideoComFallback({
+    chave: media.r2Key,
+    src: media.src || undefined,
+    mimeType: media.mimeType,
+    tamanho: media.size,
+  });
 
   // Zoom (s) e deslocamento (x, y) da mídia, em pixels da tela
   const [zoom, setZoom] = useState(ZOOM_INICIAL);
@@ -99,6 +108,17 @@ function MediaViewer({
   const zoomado = zoom.s > 1;
   const ehVideo = !!media.mimeType?.startsWith("video/");
   const mostrar = ativo || (ehVideo && !tocando);
+
+  // O que mostrar por cima do vídeo quando ele não está tocando
+  const mensagemVideo = media.erroOriginal
+    ? `Não foi possível baixar o vídeo: ${media.erroOriginal}`
+    : preparando
+      ? "Preparando o vídeo..."
+      : falha
+      ? `Não foi possível reproduzir este vídeo (${falha}).`
+      : !media.src
+        ? "Carregando vídeo..."
+        : null;
 
   // Aparece/some com transição; escondido, não recebe cliques
   const fade = `transition duration-300 ${
@@ -521,12 +541,20 @@ function MediaViewer({
         </button>
       )}
 
+      {ehVideo && mensagemVideo && (
+        <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center p-6">
+          <p className="max-w-md rounded-lg bg-black/70 px-4 py-3 text-center text-sm text-white">
+            {mensagemVideo}
+          </p>
+        </div>
+      )}
+
       {ehVideo ? (
         <>
           <video
             ref={videoRef}
             key={media.id}
-            src={media.src || undefined}
+            src={fonte}
             poster={previa || undefined}
             autoPlay
             playsInline
@@ -538,6 +566,7 @@ function MediaViewer({
             onPointerCancel={aoSoltar}
             onPlay={() => setTocando(true)}
             onPause={() => setTocando(false)}
+            onError={aoErro}
             onTimeUpdate={(e) => setTempo(e.currentTarget.currentTime)}
             onLoadedMetadata={(e) => {
               setDuracao(e.currentTarget.duration);

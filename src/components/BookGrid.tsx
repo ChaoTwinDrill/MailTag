@@ -1,4 +1,4 @@
-import { memo, useEffect, useRef, useState } from "react";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Book } from "./types/book";
 import type { tags } from "./types/tag";
 import type { filaLivros } from "../lib/fIlaLivros";
@@ -39,6 +39,12 @@ type BookGridProps = {
   onPasteTags: (livroIds: string[]) => void;
   copiedTagCount: number;
 };
+
+const COLUNAS_LIVROS = 6;
+// Mesmo espaço do "gap-4" da grade
+const ESPACO_LIVROS = 16;
+const PASSO_ROLAGEM_LIVROS = 300;
+const MARGEM_LIVROS = 800;
 
 const BookCard = memo(function BookCard({
   livro,
@@ -122,6 +128,96 @@ function BookGrid({
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   const [modal, setModal] = useState<"adicionar" | "remover" | null>(null);
   const ancoraRef = useRef<string | null>(null);
+
+  // Virtualização por linhas: só as linhas perto da área visível ficam
+  // montadas. Os livros têm tamanho previsível (capa 3:4 + título).
+  const rolagemRef = useRef<HTMLDivElement>(null);
+  const gradeRef = useRef<HTMLDivElement>(null);
+  const paddingTopoRef = useRef(20);
+  const [area, setArea] = useState({ largura: 0, altura: 0 });
+  const [rolagem, setRolagem] = useState(0);
+  const [alturaLinhaMedida, setAlturaLinhaMedida] = useState<number | null>(null);
+
+  useLayoutEffect(() => {
+    const el = rolagemRef.current;
+
+    if (!el) return;
+
+    function calcular() {
+      if (!el) return;
+
+      const estilo = getComputedStyle(el);
+      const largura =
+        el.clientWidth -
+        parseFloat(estilo.paddingLeft) -
+        parseFloat(estilo.paddingRight);
+
+      paddingTopoRef.current = parseFloat(estilo.paddingTop);
+
+      setArea((a) =>
+        a.largura === largura && a.altura === el.clientHeight
+          ? a
+          : { largura, altura: el.clientHeight }
+      );
+    }
+
+    calcular();
+
+    const observador = new ResizeObserver(calcular);
+    observador.observe(el);
+
+    return () => observador.disconnect();
+  }, []);
+
+  // Altura estimada de uma linha (capa + título + espaço) até medir de verdade
+  const larguraCard = Math.max(
+    0,
+    (area.largura - ESPACO_LIVROS * (COLUNAS_LIVROS - 1)) / COLUNAS_LIVROS
+  );
+  const alturaLinha =
+    alturaLinhaMedida ?? (larguraCard * 4) / 3 + 8 + 24 + ESPACO_LIVROS;
+
+  // Mede a linha real depois de renderizar, para não acumular erro na rolagem
+  useLayoutEffect(() => {
+    const primeiro = gradeRef.current?.firstElementChild as HTMLElement | null;
+
+    if (!primeiro) return;
+
+    const medida = primeiro.getBoundingClientRect().height + ESPACO_LIVROS;
+
+    setAlturaLinhaMedida((m) =>
+      m !== null && Math.abs(m - medida) < 0.5 ? m : medida
+    );
+  });
+
+  const totalLinhas = Math.ceil(livros.length / COLUNAS_LIVROS);
+
+  const { primeiraLinha, ultimaLinha } = useMemo(() => {
+    if (area.largura <= 0 || alturaLinha <= 0) {
+      return { primeiraLinha: 0, ultimaLinha: Math.min(totalLinhas - 1, 5) };
+    }
+
+    const inicio = rolagem - MARGEM_LIVROS;
+    const fim = rolagem + PASSO_ROLAGEM_LIVROS + area.altura + MARGEM_LIVROS;
+
+    return {
+      primeiraLinha: Math.max(0, Math.floor(inicio / alturaLinha)),
+      ultimaLinha: Math.min(totalLinhas - 1, Math.floor(fim / alturaLinha)),
+    };
+  }, [rolagem, area.largura, area.altura, alturaLinha, totalLinhas]);
+
+  const visiveis = livros.slice(
+    primeiraLinha * COLUNAS_LIVROS,
+    (ultimaLinha + 1) * COLUNAS_LIVROS
+  );
+
+  function aoRolar(e: React.UIEvent<HTMLDivElement>) {
+    const topo = e.currentTarget.scrollTop - paddingTopoRef.current;
+
+    setRolagem(
+      Math.max(0, Math.floor(topo / PASSO_ROLAGEM_LIVROS) * PASSO_ROLAGEM_LIVROS)
+    );
+  }
   const [leitorNoFim, setLeitorNoFim] = useState(false);
   const selecionado = todosLivros.find((l) => l.id === selecionadoId) ?? null;
   const ultimoPedido = useRef(pedidoAleatorio?.n ?? 0);
@@ -159,9 +255,24 @@ function BookGrid({
 
     if (pedidoAleatorio.abrir) abrirLeitor(alvo.id, false);
 
-    document
-      .querySelector(`[data-book-id="${alvo.id}"]`)
-      ?.scrollIntoView({ block: "center", behavior: "smooth" });
+    // O card pode nem estar montado (virtualização): rola pela posição da linha
+    const indice = livros.findIndex((l) => l.id === alvo.id);
+    const el = rolagemRef.current;
+
+    if (indice >= 0 && el) {
+      const linha = Math.floor(indice / COLUNAS_LIVROS);
+
+      el.scrollTo({
+        top: Math.max(
+          0,
+          paddingTopoRef.current +
+            linha * alturaLinha +
+            alturaLinha / 2 -
+            el.clientHeight / 2
+        ),
+        behavior: "smooth",
+      });
+    }
   }, [pedidoAleatorio]);
 
   useEffect(() => {
@@ -436,6 +547,8 @@ useEffect(() => {
   return (
     <div className="flex min-h-0 flex-1 overflow-hidden">
       <div
+        ref={rolagemRef}
+        onScroll={aoRolar}
         className="min-h-0 min-w-0 flex-1 overflow-y-auto bg-fundo p-5 pb-20 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
         onDoubleClick={(e) => {
           const alvo = e.target as HTMLElement;
@@ -452,17 +565,25 @@ useEffect(() => {
             </p>
           </div>
         ) : (
-          <div className="grid grid-cols-6 gap-4">
-            {livros.map((livro) => (
-              <BookCard
-                key={livro.id}
-                livro={livro}
-                selecionado={selecionadas.has(livro.id)}
-                onSelect={clicarLivroEstavel}
-                onOpen={abrirEstavel}
-                onContextMenu={abrirMenuEstavel}
-              />
-            ))}
+          <div
+            style={{
+              paddingTop: primeiraLinha * alturaLinha,
+              paddingBottom:
+                Math.max(0, totalLinhas - 1 - ultimaLinha) * alturaLinha,
+            }}
+          >
+            <div ref={gradeRef} className="grid grid-cols-6 gap-4">
+              {visiveis.map((livro) => (
+                <BookCard
+                  key={livro.id}
+                  livro={livro}
+                  selecionado={selecionadas.has(livro.id)}
+                  onSelect={clicarLivroEstavel}
+                  onOpen={abrirEstavel}
+                  onContextMenu={abrirMenuEstavel}
+                />
+              ))}
+            </div>
           </div>
         )}
       </div>

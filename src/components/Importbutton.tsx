@@ -149,7 +149,7 @@ function canvasParaWebp(canvas: HTMLCanvasElement): Promise<Blob> {
         else reject(new Error("Não foi possível gerar a miniatura."));
       },
       "image/webp",
-      0.85
+      0.9
     );
   });
 }
@@ -188,8 +188,12 @@ async function removerArquivosDoR2(
   }
 }
 
+// Lado maior da miniatura. Em telas de alta densidade (escala de 150% ou 200%,
+// comum no Linux) 400 px ficam macios demais.
+const TAMANHO_MINIATURA = 640;
+
 function calcularDimensoes(width: number, height: number) {
-  const escala = Math.min(1, 400 / width, 400 / height);
+  const escala = Math.min(1, TAMANHO_MINIATURA / width, TAMANHO_MINIATURA / height);
 
   return {
     width: Math.round(width * escala),
@@ -220,13 +224,34 @@ async function gerarMiniaturaImagem(original: Blob): Promise<{
       throw new Error("Não foi possível criar o canvas.");
     }
 
-    contexto.drawImage(
-      imagem,
-      0,
-      0,
-      dimensoes.width,
-      dimensoes.height
-    );
+    contexto.imageSmoothingEnabled = true;
+    contexto.imageSmoothingQuality = "high";
+
+    // Reduz em etapas de no máximo metade. Uma única redução grande
+    // pula pixels e deixa a miniatura serrilhada.
+    let origem: CanvasImageSource = imagem;
+    let larguraAtual = width;
+    let alturaAtual = height;
+
+    while (larguraAtual / 2 > dimensoes.width) {
+      const etapa = document.createElement("canvas");
+      etapa.width = Math.max(1, Math.round(larguraAtual / 2));
+      etapa.height = Math.max(1, Math.round(alturaAtual / 2));
+
+      const ctxEtapa = etapa.getContext("2d");
+
+      if (!ctxEtapa) break;
+
+      ctxEtapa.imageSmoothingEnabled = true;
+      ctxEtapa.imageSmoothingQuality = "high";
+      ctxEtapa.drawImage(origem, 0, 0, etapa.width, etapa.height);
+
+      origem = etapa;
+      larguraAtual = etapa.width;
+      alturaAtual = etapa.height;
+    }
+
+    contexto.drawImage(origem, 0, 0, dimensoes.width, dimensoes.height);
 
     const blob = await canvasParaWebp(canvas);
 

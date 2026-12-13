@@ -4,6 +4,7 @@ import {
   copyFile,
   exists,
   mkdir,
+  readFile,
   remove,
   writeFile,
 } from "@tauri-apps/plugin-fs";
@@ -287,6 +288,43 @@ export function obterArquivoCacheado(
   }
 
   return atual.promessa;
+}
+
+// Devolve o arquivo do cache como Blob, para tocar por uma URL "blob:".
+// Plano B para quando o navegador do sistema (WebKitGTK, no Linux) recusa a
+// URL "asset://" de um vídeo. Lê o arquivo inteiro para a memória, então só
+// deve ser usado com arquivos de tamanho razoável.
+export async function lerArquivoDoCacheComoBlob(
+  chave: string,
+  tipo: string
+): Promise<Blob> {
+  // Garante que o arquivo está baixado e guarda a URL para o plano C
+  const src = await obterArquivoCacheado(chave);
+
+  const texto = (erro: unknown) =>
+    erro instanceof Error ? erro.message : String(erro);
+
+  try {
+    const { caminho } = await resolverCaminho(chave);
+    const bytes = await readFile(caminho);
+
+    return new Blob([bytes as unknown as BlobPart], { type: tipo });
+  } catch (erroLeitura) {
+    // Plano C: o app pode não ter permissão de leitura do plugin de arquivos
+    try {
+      const resposta = await fetch(src);
+
+      if (!resposta.ok) throw new Error(`HTTP ${resposta.status}`);
+
+      const blob = await resposta.blob();
+
+      return new Blob([blob], { type: tipo });
+    } catch (erroFetch) {
+      throw new Error(
+        `leitura direta: ${texto(erroLeitura)}; via asset: ${texto(erroFetch)}`
+      );
+    }
+  }
 }
 
 // Remove arquivos do cache local (ex.: quando uma mídia é excluída).

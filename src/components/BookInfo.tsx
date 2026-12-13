@@ -234,6 +234,7 @@ function BookInfo({
               onSave={onCustomizeTag}
               onChangeAutoTags={onChangeAutoTags}
               onCreateCategory={onCreateCategory}
+              onBack={() => setTagEditando(null)}
             />
           </div>
         </div>

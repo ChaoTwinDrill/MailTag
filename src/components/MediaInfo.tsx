@@ -202,6 +202,9 @@ function MediaInfo({
           key={media.id}
           className="bg-black"
           src={media.src || undefined}
+          chave={media.r2Key}
+          mimeType={media.mimeType}
+          tamanho={media.size}
           poster={previa || undefined}
           videoClassName="w-full"
           onExpandir={onOpenViewer}
@@ -380,6 +383,7 @@ function MediaInfo({
               onSave={onCustomizeTag}
               onChangeAutoTags={onChangeAutoTags}
               onCreateCategory={onCreateCategory}
+              onBack={() => setTagPersonalizando(null)}
             />
           </div>
         </div>

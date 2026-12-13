@@ -1135,7 +1135,17 @@ async function definirMidiaAnterior(midiaId: string, anteriorId: string | null) 
 
             if (cancelado) return;
 
-            if (respostaGaleria.error) throw respostaGaleria.error;
+            if (respostaGaleria.error) {
+              // .single() sem nenhuma linha: o banco não deixou esta conta
+              // enxergar a galeria (conta ainda não liberada para ela)
+              if (respostaGaleria.error.code === "PGRST116") {
+                throw new Error(
+                  "Esta conta ainda não tem acesso à galeria. Peça para quem administra liberar o acesso e tente de novo."
+                );
+              }
+
+              throw respostaGaleria.error;
+            }
 
             console.log("Galeria carregada:", respostaGaleria.data);
 
@@ -1405,6 +1415,13 @@ async function definirMidiaAnterior(midiaId: string, anteriorId: string | null) 
 
     } catch (erro) {
       console.error("Erro ao carregar original:", erro);
+
+      // Deixa o visualizador mostrar o motivo, em vez de ficar em branco
+      const motivo = erro instanceof Error ? erro.message : String(erro);
+
+      setSelectedMedia((atual) =>
+        atual?.id === media.id ? { ...atual, erroOriginal: motivo } : atual
+      );
     }
   }
 //Criar tag na categoria
@@ -2350,13 +2367,29 @@ useEffect(() => {
       return (
         <main className="flex h-screen flex-col items-center justify-center gap-4 bg-fundo text-white">
           <p>Não foi possível carregar a galeria.</p>
-          <p className="text-sm text-gray-400">{erroCarregamento}</p>
-          <button
-            className="rounded-md bg-botao px-4 py-2 hover:brightness-110"
-            onClick={() => setTentativaGaleria((n) => n + 1)}
-          >
-            Tentar novamente
-          </button>
+          <p className="max-w-md text-center text-sm text-gray-400">
+            {erroCarregamento}
+          </p>
+          {user && (
+            <p className="max-w-md select-text text-center text-xs text-gray-400">
+              Conta: {user.email ?? "sem e-mail"} <br />
+              ID: {user.id}
+            </p>
+          )}
+          <div className="flex gap-2">
+            <button
+              className="rounded-md bg-botao px-4 py-2 hover:brightness-110"
+              onClick={() => setTentativaGaleria((n) => n + 1)}
+            >
+              Tentar novamente
+            </button>
+            <button
+              className="rounded-md bg-botao px-4 py-2 hover:brightness-110"
+              onClick={() => supabase.auth.signOut()}
+            >
+              Sair
+            </button>
+          </div>
         </main>
       );
     }
