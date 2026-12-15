@@ -4,6 +4,7 @@ import { obterArquivoCacheado, obterCacheSincrono } from "../lib/cache";
 import { FaCheck, FaPlay } from "react-icons/fa";
 import { formatarDuracao } from "../lib/duracao";
 import { useVideoComFallback } from "../lib/useVideoComFallback";
+import ImagemNitida from "./ImagemNitida";
 // Originais de até este tamanho são baixados em segundo plano
 // quando o mouse fica sobre o card, para abrirem rápido ao clicar.
 const LIMITE_PREFETCH_BYTES = 10 * 1024 * 1024;
@@ -167,10 +168,9 @@ function MediaCard({
             }}
         >
             {imagem && (
-                <img
+                <ImagemNitida
                     src={imagem}
                     alt={media.name}
-                    decoding="async"
                     onLoad={() => setPronta(true)}
                     className={`h-full w-full object-cover transition-opacity duration-300 ${
                         pronta ? "opacity-100" : "opacity-0"

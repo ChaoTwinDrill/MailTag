@@ -13,6 +13,7 @@ import {
 import type { Media } from "./types/media";
 import { obterArquivoCacheado } from "../lib/cache";
 import { useVideoComFallback } from "../lib/useVideoComFallback";
+import { ImagemAmpliada, USAR_CANVAS } from "./ImagemNitida";
 
 export type VizinhoSequencia = { id: string; nome: string };
 
@@ -103,6 +104,7 @@ function MediaViewer({
   const ocioso = useRef<number | null>(null);
   const overlayRef = useRef<HTMLDivElement>(null);
   const imgRef = useRef<HTMLImageElement>(null);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
 
   const zoomado = zoom.s > 1;
@@ -289,7 +291,7 @@ function MediaViewer({
 
   // Impede arrastar a mídia para fora da tela (sempre sobra parte dela visível)
   function limitarPosicao(s: number, x: number, y: number) {
-    const el = ehVideo ? videoRef.current : imgRef.current;
+    const el = ehVideo ? videoRef.current : (imgRef.current ?? canvasRef.current);
     const caixa = overlayRef.current?.getBoundingClientRect();
 
     if (!el || !caixa) return { s, x, y };
@@ -636,22 +638,42 @@ function MediaViewer({
         </>
       ) : origem ? (
         <>
-          <img
-            ref={imgRef}
-            key={media.id}
-            src={origem}
-            alt={media.name}
-            draggable={false}
-            onDragStart={(e) => e.preventDefault()}
-            onClick={(e) => e.stopPropagation()}
-            onDoubleClick={aoDarDuploClique}
-            onPointerDown={aoPressionar}
-            onPointerMove={aoMover}
-            onPointerUp={aoSoltar}
-            onPointerCancel={aoSoltar}
-            style={estiloMidia}
-            className="max-h-[90vh] max-w-[90vw] animate-fade-in touch-none select-none rounded-lg object-contain shadow-2xl shadow-black/60"
-          />
+          {USAR_CANVAS ? (
+            // No Linux a página é reduzida pelo app (o WebKitGTK escala mal)
+            <ImagemAmpliada
+              ref={canvasRef}
+              key={media.id}
+              src={origem}
+              alt={media.name}
+              zoom={zoom.s}
+              onDragStart={(e) => e.preventDefault()}
+              onClick={(e) => e.stopPropagation()}
+              onDoubleClick={aoDarDuploClique}
+              onPointerDown={aoPressionar}
+              onPointerMove={aoMover}
+              onPointerUp={aoSoltar}
+              onPointerCancel={aoSoltar}
+              style={estiloMidia}
+              className="animate-fade-in touch-none select-none rounded-lg shadow-2xl shadow-black/60"
+            />
+          ) : (
+            <img
+              ref={imgRef}
+              key={media.id}
+              src={origem}
+              alt={media.name}
+              draggable={false}
+              onDragStart={(e) => e.preventDefault()}
+              onClick={(e) => e.stopPropagation()}
+              onDoubleClick={aoDarDuploClique}
+              onPointerDown={aoPressionar}
+              onPointerMove={aoMover}
+              onPointerUp={aoSoltar}
+              onPointerCancel={aoSoltar}
+              style={estiloMidia}
+              className="max-h-[90vh] max-w-[90vw] animate-fade-in touch-none select-none rounded-lg object-contain shadow-2xl shadow-black/60"
+            />
+          )}
 
           {!media.src && (
             <div className="absolute bottom-6 left-1/2 -translate-x-1/2">

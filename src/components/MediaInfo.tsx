@@ -1,4 +1,5 @@
 import { useEffect, useState, useRef } from "react";
+import ImagemNitida from "./ImagemNitida";
 import AdicionarTagBar from "./AdicionarTagBar";
 import TagEditor from "./TagEditor";
 import TagGroups from "./TagGroups";
@@ -213,10 +214,13 @@ function MediaInfo({
           }}
         />
       ) : media.src || previa ? (
-        <img
+        <ImagemNitida
           src={media.src || previa}
           alt={media.name}
           onDoubleClick={onOpenViewer}
+          aspecto={
+            media.width && media.height ? media.width / media.height : "natural"
+          }
           className="w-full cursor-zoom-in object-cover"
         />
       ) : (

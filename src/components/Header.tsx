@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from "react";
+import ImagemNitida from "./ImagemNitida";
 import type { Media } from "./types/media";
 import type { tags } from "./types/tag";
 import { tagCorresponde } from "../lib/tags";
@@ -495,7 +496,7 @@ function Header({
           className="flex h-12 w-12 items-center justify-center overflow-hidden rounded-lg bg-botao text-white transition hover:brightness-125"
         >
           {avatarUrl ? (
-            <img src={avatarUrl} alt="" className="h-full w-full object-cover" />
+            <ImagemNitida src={avatarUrl} alt="" className="h-full w-full object-cover" />
           ) : (
             <FaUserCircle className="h-7 w-7" />
           )}

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { FaBook } from "react-icons/fa";
 import { obterArquivoCacheado } from "../lib/cache";
+import ImagemNitida from "./ImagemNitida";
 
 type CapaLivroProps = {
   // Miniatura a baixar quando a capa aparece na tela
@@ -79,10 +80,9 @@ export default function CapaLivro({
       className={`relative overflow-hidden rounded-l-sm rounded-r-lg bg-card shadow-md shadow-black/40 ${className}`}
     >
       {imagem && (
-        <img
+        <ImagemNitida
           src={imagem}
           alt={titulo}
-          decoding="async"
           onLoad={() => setPronta(true)}
           className={`h-full w-full object-cover transition-opacity duration-300 ${
             pronta ? "opacity-100" : "opacity-0"
